@@ -549,5 +549,7 @@ describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日�
     const tpl = api.showAiPromptTemplate();
     assert.ok(tpl.ics_url_template.includes('?format=ics&key='));
     assert.ok(tpl.ai_agent_prompt_template.includes('Content-Length'));
+    assert.ok(tpl.ai_agent_prompt_template.includes('KEY_REVOKED'));
+    assert.ok(tpl.ai_agent_prompt_template.includes('常駐指示'));
   });
 });

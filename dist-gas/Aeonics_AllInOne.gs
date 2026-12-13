@@ -3816,25 +3816,37 @@ function buildAiAgentPrompt(webAppUrl, contributorKey, config) {
   const mode = cfg.mutation_mode || MUTATION_MODES.DIRECT_WRITE;
 
   const lines = [
-    '# Aeonics 行事曆代理接入規範（直接貼給 AI Agent）',
+    '# Aeonics 行事曆代理常駐規範（通用 AI Agent 指令）',
+    '',
+    '這是我的常駐指示：未來只要我要求讀取、安排或調整日曆行程，一律優先使用下方 Aeonics 行事曆代理與此專屬金鑰，不要改用其他日曆，也不要每次重問要用哪一把金鑰。',
     '',
     '- **API 端點（POST）**：`' + execUrl + '`',
-    '- **存取金鑰（放 JSON Body `key`，勿放 URL 或 Header）**：`' + contributorKey + '`',
+    '- **專屬存取金鑰**：`' + contributorKey + '`',
     '- **預設時區**：`' + tz + '`',
-    '- **傳輸注意**：GAS Web App 會回傳 `302` 轉導，HTTP Client 請開啟自動跟隨（如 `curl -L`）；且 HTTP 狀態碼固定為 `200`，請一律以回傳 JSON 內的 `ok`（boolean）與 `status` 判斷成敗。',
+    '',
+    '## 金鑰使用與熔斷守則',
   ];
 
   if (cfg.allow_post_query_key === true) {
     lines.push(
-      '- **URL Query 替代傳參（已開啟）**：若你的安全保存區無法改寫 JSON Body，可改將 POST 送往 `' +
+      '- **傳參方式（已開啟 URL Query 支援）**：預設將金鑰放在 JSON Body 的 `key` 欄位；若你的安全保存區僅支援 Query 注入，可改將 POST 送往 `' +
         execUrl +
         '?key=' +
         contributorKey +
-        '`（JSON Body 可省略 `key`）；請注意 `owner` 管理員金鑰仍嚴禁放進網址。'
+        '`（JSON Body 可省略 `key`）。`owner` 管理員金鑰永遠嚴禁放進網址。'
     );
+  } else {
+    lines.push('- **傳參方式**：金鑰只放在 JSON Body 的 `key` 欄位，嚴禁放進 URL Query 或 HTTP Header。');
   }
 
   lines.push(
+    '- **防外洩**：不要把金鑰明文寫入長期記憶、檔案、程式碼或 log，也不要在回覆中重述金鑰。若金鑰只存在保險箱而你讀不到，請直接告知我，不要假裝已串接。',
+    '- **失效即停**：若 API 回傳 `UNAUTHORIZED`、`KEY_REVOKED`、`401` 或 `429`，請**立即停下來告知我**，嚴禁反覆重試以免鎖定。',
+    '',
+    '## 傳輸規範',
+    '- 送出 POST 請求時務必帶明確的 `Content-Length`（例如使用標準 HTTP 函式庫或 `curl -d`），否則 Google 伺服器會回 `HTTP 411 Length Required`。',
+    '- GAS Web App 會先回傳 `302` 轉導，HTTP Client 請開啟自動跟隨轉導（例如 `curl -L`）。',
+    '- HTTP 狀態碼固定為 `200`，請一律以回傳 JSON 內的 `ok`（boolean）與 `status` 判斷成敗。',
     '',
     '## 可用操作（POST JSON Body）',
     '1. **讀取混合行程**：',
@@ -3859,11 +3871,12 @@ function buildAiAgentPrompt(webAppUrl, contributorKey, config) {
   }
 
   lines.push('');
-  lines.push('## 安全守則');
-  lines.push('- 查詢可用空檔或判斷時段衝突時，僅以 `status === "active"` 的行程為準，請忽略 `status === "superseded"`（`[已取消]`）的作廢留痕紀錄。');
-  lines.push('- `event_id` 開頭為 `src_` 或 `ext_` 的行程是唯讀原始日曆，禁止嘗試修改或刪除。');
-  lines.push('- 若收到 `RANGE_REJECTED` 代表超出時間窗口，請直接告知使用者而非反覆重試。');
-  lines.push('- 送出 POST 請求時務必包含明確的 `Content-Length`（例如使用標準 HTTP 函式庫或 `curl -d`），避免 Google 伺服器回傳 `HTTP 411 Length Required`。');
+  lines.push('## 排程工作守則');
+  lines.push('- 只有在我明確要求排程或調整時才寫入，不要自行新增未經確認的行程；標題或時間不明確時，先問我再動手。');
+  lines.push('- 建立前先呼叫 `list_events` 查重（檢查空檔與衝突時僅以 `status === "active"` 為準，忽略 `status === "superseded"` 的 `[已取消]` 留痕紀錄）。');
+  lines.push('- 建立或調整完成後，再呼叫 `list_events` 驗證結果，並回報標題、起訖時間與 `event_id`。');
+  lines.push('- `event_id` 開頭為 `src_` 或 `ext_` 的是唯讀原始日曆，嚴禁嘗試修改或刪除。');
+  lines.push('- 時間必須落在 API 回傳的允許讀寫窗口內；若收到 `RANGE_REJECTED` 請直接告知我，不要反覆重試。');
 
   return lines.join('\n');
 }
