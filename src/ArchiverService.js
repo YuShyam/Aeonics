@@ -11,16 +11,16 @@
  *
  * @returns {{ok: boolean, archived_count?: number, remaining_count?: number, error?: string}}
  */
-function archiveExpiredVirtualEvents() {
-  const config = getSystemConfig(true);
+function archiveExpiredVirtualEvents_() {
+  const config = getSystemConfig_(true);
   const pastMs = Math.max(
     24 * 60 * 60 * 1000,
-    resolveEffectiveDays(config.read_past_days) * 24 * 60 * 60 * 1000
+    resolveEffectiveDays_(config.read_past_days) * 24 * 60 * 60 * 1000
   );
   const cutoffMs = Date.now() - pastMs;
 
-  const lockOutcome = withScriptLock(function () {
-    const ss = getGatewaySpreadsheet();
+  const lockOutcome = withScriptLock_(function () {
+    const ss = getGatewaySpreadsheet_();
     const vSheet = ss.getSheetByName(SHEET_NAMES.VIRTUAL_EVENTS);
     const aSheet = ss.getSheetByName(SHEET_NAMES.ARCHIVED_EVENTS);
     if (!vSheet || !aSheet) {
@@ -66,9 +66,9 @@ function archiveExpiredVirtualEvents() {
       vSheet.getRange(2 + toKeep.length, 1, leftoverRows, colCount).clearContent();
     }
 
-    cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
+    cacheRemove_(CACHE_KEYS.EVENTS_ACTIVE);
 
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: 'CRON',
       action_type: AUDIT_ACTIONS.DAILY_ARCHIVE,
       result_status: AUDIT_STATUS.SUCCESS,
@@ -116,13 +116,13 @@ function nextAuditArchiveSheetName_(ss) {
  *
  * @returns {{ok: boolean, rotated?: boolean, archive_sheet?: string, moved_count?: number, kept_count?: number, error?: string}}
  */
-function rotateAuditLogIfNeeded() {
-  const config = getSystemConfig(true);
+function rotateAuditLogIfNeeded_() {
+  const config = getSystemConfig_(true);
   const maxRows = config.audit_max_rows || DEFAULT_CONFIG.audit_max_rows;
   const keepRows = config.audit_keep_rows || DEFAULT_CONFIG.audit_keep_rows;
 
-  const lockOutcome = withScriptLock(function () {
-    const ss = getGatewaySpreadsheet();
+  const lockOutcome = withScriptLock_(function () {
+    const ss = getGatewaySpreadsheet_();
     const auditSheet = ss.getSheetByName(SHEET_NAMES.AUDIT_LOG);
     if (!auditSheet) {
       throw new Error('找不到 Audit_Log 工作表');
@@ -156,7 +156,7 @@ function rotateAuditLogIfNeeded() {
       auditSheet.getRange(2 + toKeep.length, 1, leftover, colCount).clearContent();
     }
 
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: 'CRON',
       action_type: AUDIT_ACTIONS.DAILY_ARCHIVE,
       result_status: AUDIT_STATUS.SUCCESS,
@@ -189,12 +189,12 @@ function rotateAuditLogIfNeeded() {
  */
 function runDailyMaintenance() {
   let syncRes = { ok: true, skipped: true };
-  if (typeof syncMirrorChangesFromCalendar === 'function') {
-    syncRes = syncMirrorChangesFromCalendar(getSystemConfig(true), true);
+  if (typeof syncMirrorChangesFromCalendar_ === 'function') {
+    syncRes = syncMirrorChangesFromCalendar_(getSystemConfig_(true), true);
   }
-  const eventsRes = archiveExpiredVirtualEvents();
-  const auditRes = rotateAuditLogIfNeeded();
-  cacheRemoveAll([CACHE_KEYS.EVENTS_ACTIVE, CACHE_KEYS.CAL_SOURCE]);
+  const eventsRes = archiveExpiredVirtualEvents_();
+  const auditRes = rotateAuditLogIfNeeded_();
+  cacheRemoveAll_([CACHE_KEYS.EVENTS_ACTIVE, CACHE_KEYS.CAL_SOURCE]);
   Logger.log(
     '[ArchiverService] 每日維護完成：Z雙向同步=%s，歸檔行程=%s，日誌輪替=%s',
     JSON.stringify(syncRes),
@@ -209,7 +209,7 @@ function runDailyMaintenance() {
  *
  * @returns {{installed: boolean, alreadyExists: boolean}}
  */
-function installDailyMaintenanceTrigger() {
+function installDailyMaintenanceTrigger_() {
   const triggers = ScriptApp.getProjectTriggers();
   for (let i = 0; i < triggers.length; i++) {
     if (triggers[i].getHandlerFunction() === 'runDailyMaintenance') {
@@ -228,10 +228,13 @@ function installDailyMaintenanceTrigger() {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    archiveExpiredVirtualEvents,
+    archiveExpiredVirtualEvents: archiveExpiredVirtualEvents_,
+    archiveExpiredVirtualEvents_,
     nextAuditArchiveSheetName_,
-    rotateAuditLogIfNeeded,
+    rotateAuditLogIfNeeded: rotateAuditLogIfNeeded_,
+    rotateAuditLogIfNeeded_,
     runDailyMaintenance,
-    installDailyMaintenanceTrigger,
+    installDailyMaintenanceTrigger: installDailyMaintenanceTrigger_,
+    installDailyMaintenanceTrigger_,
   };
 }

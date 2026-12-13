@@ -58,7 +58,7 @@ function resolveWebAppExecUrl_(overrideUrl) {
  * @param {string} url 待儲存的網址
  * @returns {boolean} 是否格式合法並已儲存
  */
-function saveWebAppExecUrlIfValid(url) {
+function saveWebAppExecUrlIfValid_(url) {
   if (typeof url === 'string' && VALID_EXEC_URL_PATTERN_.test(url.trim())) {
     PropertiesService.getScriptProperties().setProperty(
       SCRIPT_PROP_KEYS.WEB_APP_URL,
@@ -77,9 +77,9 @@ function saveWebAppExecUrlIfValid(url) {
  * @param {Object} [config] 系統設定物件（選填）
  * @returns {string} 可一鍵複製的 Markdown 接入說明
  */
-function buildAiAgentPrompt(webAppUrl, contributorKey, config) {
+function buildAiAgentPrompt_(webAppUrl, contributorKey, config) {
   const execUrl = resolveWebAppExecUrl_(webAppUrl);
-  const cfg = config || getSystemConfig(false);
+  const cfg = config || getSystemConfig_(false);
   const tz = cfg.timezone || DEFAULT_CONFIG.timezone;
   const mode = cfg.mutation_mode || MUTATION_MODES.DIRECT_WRITE;
 
@@ -157,7 +157,7 @@ function buildAiAgentPrompt(webAppUrl, contributorKey, config) {
  * @returns {{init: Object, trigger: Object}} 初始化與觸發器結果
  */
 function init(spreadsheetId) {
-  return setupStep1_Init(spreadsheetId);
+  return setupStep1_Init_(spreadsheetId);
 }
 
 /**
@@ -167,12 +167,12 @@ function init(spreadsheetId) {
  * @param {string} [spreadsheetId] 目標 Google Sheet ID（綁定式腳本可省略）
  * @returns {{init: Object, trigger: Object}} 初始化與觸發器結果
  */
-function setupStep1_Init(spreadsheetId) {
-  const initRes = initializeGateway(spreadsheetId);
-  const triggerRes = installOnEditTrigger();
+function setupStep1_Init_(spreadsheetId) {
+  const initRes = initializeGateway_(spreadsheetId);
+  const triggerRes = installOnEditTrigger_();
   const dailyTriggerRes =
-    typeof installDailyMaintenanceTrigger === 'function'
-      ? installDailyMaintenanceTrigger()
+    typeof installDailyMaintenanceTrigger_ === 'function'
+      ? installDailyMaintenanceTrigger_()
       : { installed: false, alreadyExists: false };
 
   Logger.log('=== Aeonics 步驟 1 初始化完成 ===');
@@ -198,7 +198,7 @@ function setupStep1_Init(spreadsheetId) {
  *
  * @returns {Array<{name: string, id: string, is_owned: boolean}>} 日曆清單
  */
-function setupStep2_ListMyCalendars() {
+function setupStep2_ListMyCalendars_() {
   const allCals = CalendarApp.getAllCalendars();
   const list = [];
   const ids = [];
@@ -244,16 +244,16 @@ function setupStep3_MintInitialKeys(webAppUrl) {
   }
 
   const execUrl = resolveWebAppExecUrl_(webAppUrl);
-  const roRes = createAccessKey('Rainlendar_ICS', ROLES.READONLY, '', 'SETUP_HELPER');
-  const ctRes = createAccessKey('AI_Agent_Main', ROLES.CONTRIBUTOR, '', 'SETUP_HELPER');
-  const owRes = createAccessKey('Owner_Admin', ROLES.OWNER, '', 'SETUP_HELPER');
+  const roRes = createAccessKey_('Rainlendar_ICS', ROLES.READONLY, '', 'SETUP_HELPER');
+  const ctRes = createAccessKey_('AI_Agent_Main', ROLES.CONTRIBUTOR, '', 'SETUP_HELPER');
+  const owRes = createAccessKey_('Owner_Admin', ROLES.OWNER, '', 'SETUP_HELPER');
 
   if (!roRes.ok || !ctRes.ok || !owRes.ok) {
     throw new Error('建立起始金鑰失敗，請確認已先執行 setupStep1_Init() 初始化試算表。');
   }
 
   const icsUrl = execUrl + '?format=ics&key=' + roRes.key.raw_key;
-  const aiAgentPrompt = buildAiAgentPrompt(execUrl, ctRes.key.raw_key);
+  const aiAgentPrompt = buildAiAgentPrompt_(execUrl, ctRes.key.raw_key);
 
   // TODO(security): GAS 編輯器沒有 CLI stdout，此處僅在 Owner 手動執行初始化時透過 Logger.log 顯示唯一一次明文金鑰與 .ics 訂閱網址，絕不寫入 Audit_Log 或試算表。
   Logger.log('=== Aeonics 步驟 3：起始金鑰已建立（明文僅顯示這一次，請立刻複製保存）===');
@@ -286,9 +286,9 @@ function setupStep3_MintInitialKeys(webAppUrl) {
  *
  * @returns {Object} 目前狀態摘要
  */
-function setupShowSubscriptionInfo() {
+function setupShowSubscriptionInfo_() {
   const execUrl = resolveWebAppExecUrl_();
-  const config = getSystemConfig(true);
+  const config = getSystemConfig_(true);
   const keys = loadKeyIndex_(true);
 
   const activeKeys = [];
@@ -335,9 +335,9 @@ function setupShowSubscriptionInfo() {
  */
 function showAiPromptTemplate() {
   const execUrl = resolveWebAppExecUrl_();
-  const cfg = getSystemConfig(true);
+  const cfg = getSystemConfig_(true);
   const icsTemplate = execUrl + '?format=ics&key=<你的_readonly_金鑰>';
-  const promptTemplate = buildAiAgentPrompt(execUrl, '<貼上你的_contributor_金鑰>', cfg);
+  const promptTemplate = buildAiAgentPrompt_(execUrl, '<貼上你的_contributor_金鑰>', cfg);
 
   Logger.log('=== Aeonics .ics 訂閱網址範本 ===');
   Logger.log('%s', icsTemplate);
@@ -352,13 +352,18 @@ function showAiPromptTemplate() {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     resolveWebAppExecUrl_,
-    saveWebAppExecUrlIfValid,
-    buildAiAgentPrompt,
+    saveWebAppExecUrlIfValid: saveWebAppExecUrlIfValid_,
+    saveWebAppExecUrlIfValid_,
+    buildAiAgentPrompt: buildAiAgentPrompt_,
+    buildAiAgentPrompt_,
     init,
-    setupStep1_Init,
-    setupStep2_ListMyCalendars,
+    setupStep1_Init: setupStep1_Init_,
+    setupStep1_Init_,
+    setupStep2_ListMyCalendars: setupStep2_ListMyCalendars_,
+    setupStep2_ListMyCalendars_,
     setupStep3_MintInitialKeys,
-    setupShowSubscriptionInfo,
+    setupShowSubscriptionInfo: setupShowSubscriptionInfo_,
+    setupShowSubscriptionInfo_,
     showAiPromptTemplate,
   };
 }

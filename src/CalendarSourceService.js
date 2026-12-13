@@ -62,7 +62,7 @@ function parseIcsDateValue_(rawVal) {
  * @param {string} sourceLabel 來源標籤
  * @returns {Array<Object>} 標準化唯讀事件陣列
  */
-function parseExternalIcsEvents(icsText, windowStart, windowEnd, sourceLabel) {
+function parseExternalIcsEvents_(icsText, windowStart, windowEnd, sourceLabel) {
   if (typeof icsText !== 'string' || icsText.indexOf('BEGIN:VEVENT') === -1) {
     return [];
   }
@@ -164,16 +164,16 @@ function parseExternalIcsEvents(icsText, windowStart, windowEnd, sourceLabel) {
  * @param {boolean} [forceRefresh=false] 是否忽略快取重抓
  * @returns {{events: Array<Object>, window_start: string, window_end: string, errors: Array<string>}} 聚合結果
  */
-function fetchReadOnlySourceEvents(forceRefresh) {
-  const config = getSystemConfig(false);
+function fetchReadOnlySourceEvents_(forceRefresh) {
+  const config = getSystemConfig_(false);
   const nowMs = Date.now();
-  const pastMs = resolveEffectiveDays(config.read_past_days) * 24 * 60 * 60 * 1000;
-  const futureMs = resolveEffectiveDays(config.read_future_days) * 24 * 60 * 60 * 1000;
+  const pastMs = resolveEffectiveDays_(config.read_past_days) * 24 * 60 * 60 * 1000;
+  const futureMs = resolveEffectiveDays_(config.read_future_days) * 24 * 60 * 60 * 1000;
   const windowStart = new Date(nowMs - pastMs);
   const windowEnd = new Date(nowMs + futureMs);
 
   if (!forceRefresh) {
-    const cached = cacheGetJson(CACHE_KEYS.CAL_SOURCE);
+    const cached = cacheGetJson_(CACHE_KEYS.CAL_SOURCE);
     if (cached && Array.isArray(cached.events)) {
       return cached;
     }
@@ -280,7 +280,7 @@ function fetchReadOnlySourceEvents(forceRefresh) {
         errors.push('外部 ICS 抓取失敗 (HTTP ' + resp.getResponseCode() + ')');
         continue;
       }
-      const parsed = parseExternalIcsEvents(
+      const parsed = parseExternalIcsEvents_(
         resp.getContentText('UTF-8'),
         windowStart,
         windowEnd,
@@ -302,14 +302,16 @@ function fetchReadOnlySourceEvents(forceRefresh) {
     errors: errors,
   };
 
-  cachePutJson(CACHE_KEYS.CAL_SOURCE, payload, CACHE_LIMITS.CAL_SOURCE_TTL_SEC);
+  cachePutJson_(CACHE_KEYS.CAL_SOURCE, payload, CACHE_LIMITS.CAL_SOURCE_TTL_SEC);
   return payload;
 }
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     parseIcsDateValue_,
-    parseExternalIcsEvents,
-    fetchReadOnlySourceEvents,
+    parseExternalIcsEvents: parseExternalIcsEvents_,
+    parseExternalIcsEvents_,
+    fetchReadOnlySourceEvents: fetchReadOnlySourceEvents_,
+    fetchReadOnlySourceEvents_,
   };
 }

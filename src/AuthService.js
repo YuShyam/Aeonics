@@ -55,7 +55,7 @@ function generateHighEntropyTokenHex_() {
  * @param {string} rawKey 原始明文金鑰
  * @returns {string} 小寫十六進位 HMAC-SHA-512 雜湊值
  */
-function computeKeyHmac(rawKey) {
+function computeKeyHmac_(rawKey) {
   if (typeof rawKey !== 'string' || rawKey.length === 0) {
     throw new Error('無效的金鑰輸入');
   }
@@ -76,7 +76,7 @@ function computeKeyHmac(rawKey) {
  * @param {string} b 字串 B
  * @returns {boolean} 兩字串是否完全相等
  */
-function constantTimeEqual(a, b) {
+function constantTimeEqual_(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') {
     return false;
   }
@@ -104,7 +104,7 @@ function checkAuthRateLimit_(bucketKey) {
   const safeBucket = String(bucketKey || 'GLOBAL').replace(/[^A-Za-z0-9_]/g, '').slice(0, 16);
   const minuteSlice = Math.floor(Date.now() / 60000);
   const cacheKey = CACHE_KEYS.AUTH_FAIL_PREFIX + safeBucket + '_' + minuteSlice;
-  const current = cacheGetJson(cacheKey);
+  const current = cacheGetJson_(cacheKey);
   const count = typeof current === 'number' ? current : 0;
   return {
     blocked: count >= CACHE_LIMITS.AUTH_FAIL_MAX_PER_MIN,
@@ -120,7 +120,7 @@ function checkAuthRateLimit_(bucketKey) {
  * @param {number} currentCount 目前計數
  */
 function incrementAuthFailCount_(cacheKey, currentCount) {
-  cachePutJson(cacheKey, currentCount + 1, CACHE_LIMITS.AUTH_FAIL_WINDOW_SEC + 10);
+  cachePutJson_(cacheKey, currentCount + 1, CACHE_LIMITS.AUTH_FAIL_WINDOW_SEC + 10);
 }
 
 /**
@@ -131,13 +131,13 @@ function incrementAuthFailCount_(cacheKey, currentCount) {
  */
 function loadKeyIndex_(forceRefresh) {
   if (!forceRefresh) {
-    const cached = cacheGetJson(CACHE_KEYS.KEYS);
+    const cached = cacheGetJson_(CACHE_KEYS.KEYS);
     if (Array.isArray(cached)) {
       return cached;
     }
   }
 
-  const ss = getGatewaySpreadsheet();
+  const ss = getGatewaySpreadsheet_();
   const sheet = ss.getSheetByName(SHEET_NAMES.ACCESS_KEYS);
   if (!sheet) {
     throw new Error('找不到 Access_Keys 工作表，請先執行 initializeGateway()。');
@@ -165,7 +165,7 @@ function loadKeyIndex_(forceRefresh) {
     }
   }
 
-  cachePutJson(CACHE_KEYS.KEYS, records, CACHE_LIMITS.KEYS_TTL_SEC);
+  cachePutJson_(CACHE_KEYS.KEYS, records, CACHE_LIMITS.KEYS_TTL_SEC);
   return records;
 }
 
@@ -178,19 +178,19 @@ function loadKeyIndex_(forceRefresh) {
  * @param {string} [actorKeyName='OWNER_SETUP'] 建立者名稱
  * @returns {{ok: boolean, status: number, key?: Object, error?: string}} 建立結果（含唯一一次明文 raw_key）
  */
-function createAccessKey(keyName, role, expiresAtIso, actorKeyName) {
+function createAccessKey_(keyName, role, expiresAtIso, actorKeyName) {
   const cleanName = typeof keyName === 'string' ? keyName.trim() : '';
   const cleanRole = typeof role === 'string' ? role.trim().toLowerCase() : '';
 
   if (!cleanName || cleanName.length > 64) {
-    return buildApiEnvelope(false, 400, {
+    return buildApiEnvelope_(false, 400, {
       error: 'INVALID_KEY_NAME',
       message: 'key_name 必須為 1~64 字元的非空字串。',
     });
   }
 
   if (!ROLE_PREFIX_MAP[cleanRole]) {
-    return buildApiEnvelope(false, 400, {
+    return buildApiEnvelope_(false, 400, {
       error: 'INVALID_ROLE',
       message: 'role 必須為 readonly、contributor 或 owner。',
     });
@@ -200,7 +200,7 @@ function createAccessKey(keyName, role, expiresAtIso, actorKeyName) {
   if (expiresAtIso && String(expiresAtIso).trim().length > 0) {
     const parsedDate = new Date(expiresAtIso);
     if (isNaN(parsedDate.getTime())) {
-      return buildApiEnvelope(false, 400, {
+      return buildApiEnvelope_(false, 400, {
         error: 'INVALID_EXPIRES_AT',
         message: 'expires_at 必須為合法的 ISO-8601 時間格式。',
       });
@@ -209,20 +209,20 @@ function createAccessKey(keyName, role, expiresAtIso, actorKeyName) {
   }
 
   const rawKey = 'vcg_' + ROLE_PREFIX_MAP[cleanRole] + '_' + generateHighEntropyTokenHex_();
-  const keyHash = computeKeyHmac(rawKey);
+  const keyHash = computeKeyHmac_(rawKey);
   const keyPrefix = rawKey.slice(0, 11); // 例：vcg_ro_a1b2
   const nowIso = new Date().toISOString();
   const actor = actorKeyName || 'OWNER_SETUP';
 
-  const lockOutcome = withScriptLock(function () {
-    const ss = getGatewaySpreadsheet();
+  const lockOutcome = withScriptLock_(function () {
+    const ss = getGatewaySpreadsheet_();
     const sheet = ss.getSheetByName(SHEET_NAMES.ACCESS_KEYS);
     if (!sheet) {
       throw new Error('找不到 Access_Keys 工作表，請先執行 initializeGateway()。');
     }
 
     const row = [
-      sanitizeSheetText(cleanName),
+      sanitizeSheetText_(cleanName),
       keyHash,
       keyPrefix,
       cleanRole,
@@ -234,9 +234,9 @@ function createAccessKey(keyName, role, expiresAtIso, actorKeyName) {
     if (typeof SpreadsheetApp.flush === 'function') {
       SpreadsheetApp.flush();
     }
-    cacheRemove(CACHE_KEYS.KEYS);
+    cacheRemove_(CACHE_KEYS.KEYS);
 
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: actor,
       action_type: AUDIT_ACTIONS.KEY_CREATED,
       after_snapshot: {
@@ -260,13 +260,13 @@ function createAccessKey(keyName, role, expiresAtIso, actorKeyName) {
   });
 
   if (!lockOutcome.acquired) {
-    return buildApiEnvelope(false, 503, {
+    return buildApiEnvelope_(false, 503, {
       error: 'LOCK_TIMEOUT',
       message: '系統忙碌中，請稍後再試。',
     });
   }
 
-  return buildApiEnvelope(true, 200, { key: lockOutcome.result });
+  return buildApiEnvelope_(true, 200, { key: lockOutcome.result });
 }
 
 /**
@@ -276,18 +276,18 @@ function createAccessKey(keyName, role, expiresAtIso, actorKeyName) {
  * @param {string} [actorKeyName='OWNER'] 執行撤銷之操作者
  * @returns {{ok: boolean, status: number, revoked_count?: number, error?: string}} 撤銷結果
  */
-function revokeAccessKey(keyNameOrPrefix, actorKeyName) {
+function revokeAccessKey_(keyNameOrPrefix, actorKeyName) {
   const target = typeof keyNameOrPrefix === 'string' ? keyNameOrPrefix.trim() : '';
   if (!target) {
-    return buildApiEnvelope(false, 400, {
+    return buildApiEnvelope_(false, 400, {
       error: 'INVALID_TARGET',
       message: '請提供欲撤銷的 key_name 或 key_prefix。',
     });
   }
 
   const actor = actorKeyName || 'OWNER';
-  const lockOutcome = withScriptLock(function () {
-    const ss = getGatewaySpreadsheet();
+  const lockOutcome = withScriptLock_(function () {
+    const ss = getGatewaySpreadsheet_();
     const sheet = ss.getSheetByName(SHEET_NAMES.ACCESS_KEYS);
     const lastRow = sheet.getLastRow();
     let revokedCount = 0;
@@ -309,9 +309,9 @@ function revokeAccessKey(keyNameOrPrefix, actorKeyName) {
     if (revokedCount > 0 && typeof SpreadsheetApp.flush === 'function') {
       SpreadsheetApp.flush();
     }
-    cacheRemove(CACHE_KEYS.KEYS);
+    cacheRemove_(CACHE_KEYS.KEYS);
 
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: actor,
       action_type: AUDIT_ACTIONS.KEY_REVOKED,
       after_snapshot: { target: target, revoked_count: revokedCount },
@@ -323,20 +323,20 @@ function revokeAccessKey(keyNameOrPrefix, actorKeyName) {
   });
 
   if (!lockOutcome.acquired) {
-    return buildApiEnvelope(false, 503, {
+    return buildApiEnvelope_(false, 503, {
       error: 'LOCK_TIMEOUT',
       message: '系統忙碌中，請稍後再試。',
     });
   }
 
   if (lockOutcome.result === 0) {
-    return buildApiEnvelope(false, 404, {
+    return buildApiEnvelope_(false, 404, {
       error: 'KEY_NOT_FOUND',
       message: '找不到符合條件的啟用中金鑰。',
     });
   }
 
-  return buildApiEnvelope(true, 200, { revoked_count: lockOutcome.result });
+  return buildApiEnvelope_(true, 200, { revoked_count: lockOutcome.result });
 }
 
 /**
@@ -347,20 +347,20 @@ function revokeAccessKey(keyNameOrPrefix, actorKeyName) {
  * @param {string} [sourceChannel='API'] 來源通道（ICS / API / WEB）
  * @returns {{ok: boolean, status: number, key_name?: string, role?: string, key_prefix?: string, error?: string, message?: string}} 驗證結果信封
  */
-function verifyAccessKey(rawKey, requiredRole, sourceChannel) {
+function verifyAccessKey_(rawKey, requiredRole, sourceChannel) {
   const channel = sourceChannel || 'API';
   const minRole = requiredRole || ROLES.READONLY;
   const minRank = ROLE_RANK[minRole] || ROLE_RANK[ROLES.OWNER];
 
   const rateState = checkAuthRateLimit_(channel);
   if (rateState.blocked) {
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: channel,
       action_type: AUDIT_ACTIONS.AUTH_FAILED,
       result_status: AUDIT_STATUS.BLOCKED,
       remark: '認證失敗次數過多，已觸發每分鐘速率限制',
     });
-    return buildApiEnvelope(false, 429, {
+    return buildApiEnvelope_(false, 429, {
       error: 'RATE_LIMITED',
       message: '驗證失敗次數過多，請稍後再試。',
     });
@@ -368,38 +368,38 @@ function verifyAccessKey(rawKey, requiredRole, sourceChannel) {
 
   if (typeof rawKey !== 'string' || rawKey.trim().length < 20) {
     incrementAuthFailCount_(rateState.cacheKey, rateState.count);
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: channel,
       action_type: AUDIT_ACTIONS.AUTH_FAILED,
       result_status: AUDIT_STATUS.BLOCKED,
       remark: '缺少金鑰或格式不符',
     });
-    return buildApiEnvelope(false, 401, {
+    return buildApiEnvelope_(false, 401, {
       error: 'UNAUTHORIZED',
       message: '金鑰無效。',
     });
   }
 
-  const computedHash = computeKeyHmac(rawKey.trim());
+  const computedHash = computeKeyHmac_(rawKey.trim());
   const keyIndex = loadKeyIndex_(false);
 
   // 全掃描固定時間比對，不因提早命中而中斷
   let matched = null;
   for (let i = 0; i < keyIndex.length; i++) {
-    if (constantTimeEqual(computedHash, keyIndex[i].key_hash)) {
+    if (constantTimeEqual_(computedHash, keyIndex[i].key_hash)) {
       matched = keyIndex[i];
     }
   }
 
   if (!matched) {
     incrementAuthFailCount_(rateState.cacheKey, rateState.count);
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: channel,
       action_type: AUDIT_ACTIONS.AUTH_FAILED,
       result_status: AUDIT_STATUS.BLOCKED,
       remark: '金鑰比對失敗',
     });
-    return buildApiEnvelope(false, 401, {
+    return buildApiEnvelope_(false, 401, {
       error: 'UNAUTHORIZED',
       message: '金鑰無效。',
     });
@@ -407,13 +407,13 @@ function verifyAccessKey(rawKey, requiredRole, sourceChannel) {
 
   if (!matched.is_active) {
     incrementAuthFailCount_(rateState.cacheKey, rateState.count);
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: matched.key_name || channel,
       action_type: AUDIT_ACTIONS.AUTH_FAILED,
       result_status: AUDIT_STATUS.BLOCKED,
       remark: '金鑰已被撤銷（prefix: ' + matched.key_prefix + '）',
     });
-    return buildApiEnvelope(false, 401, {
+    return buildApiEnvelope_(false, 401, {
       error: 'KEY_REVOKED',
       message: '此金鑰已停用。',
     });
@@ -423,13 +423,13 @@ function verifyAccessKey(rawKey, requiredRole, sourceChannel) {
     const expTime = new Date(matched.expires_at).getTime();
     if (!isNaN(expTime) && Date.now() > expTime) {
       incrementAuthFailCount_(rateState.cacheKey, rateState.count);
-      writeAuditLog({
+      writeAuditLog_({
         actor_key_name: matched.key_name || channel,
         action_type: AUDIT_ACTIONS.AUTH_FAILED,
         result_status: AUDIT_STATUS.BLOCKED,
         remark: '金鑰已過期（prefix: ' + matched.key_prefix + '）',
       });
-      return buildApiEnvelope(false, 401, {
+      return buildApiEnvelope_(false, 401, {
         error: 'KEY_EXPIRED',
         message: '此金鑰已過期。',
       });
@@ -438,20 +438,20 @@ function verifyAccessKey(rawKey, requiredRole, sourceChannel) {
 
   const actualRank = ROLE_RANK[matched.role] || 0;
   if (actualRank < minRank) {
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: matched.key_name || channel,
       action_type: AUDIT_ACTIONS.AUTH_FAILED,
       result_status: AUDIT_STATUS.BLOCKED,
       remark:
         '權限不足（實際: ' + matched.role + '，需要: ' + minRole + '）',
     });
-    return buildApiEnvelope(false, 403, {
+    return buildApiEnvelope_(false, 403, {
       error: 'FORBIDDEN',
       message: '權限不足，無法執行此操作。',
     });
   }
 
-  return buildApiEnvelope(true, 200, {
+  return buildApiEnvelope_(true, 200, {
     key_name: matched.key_name,
     role: matched.role,
     key_prefix: matched.key_prefix,
@@ -462,11 +462,16 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     getRequiredPepper_,
     generateHighEntropyTokenHex_,
-    computeKeyHmac,
-    constantTimeEqual,
+    computeKeyHmac: computeKeyHmac_,
+    computeKeyHmac_,
+    constantTimeEqual: constantTimeEqual_,
+    constantTimeEqual_,
     loadKeyIndex_,
-    createAccessKey,
-    revokeAccessKey,
-    verifyAccessKey,
+    createAccessKey: createAccessKey_,
+    createAccessKey_,
+    revokeAccessKey: revokeAccessKey_,
+    revokeAccessKey_,
+    verifyAccessKey: verifyAccessKey_,
+    verifyAccessKey_,
   };
 }

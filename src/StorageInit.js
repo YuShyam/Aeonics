@@ -9,7 +9,7 @@
  * @returns {GoogleAppsScript.Spreadsheet.Spreadsheet} 目標試算表實例
  * @throws {Error} 無法解析試算表時直接拋錯拒絕執行
  */
-function getGatewaySpreadsheet() {
+function getGatewaySpreadsheet_() {
   const props = PropertiesService.getScriptProperties();
   const sheetId = props.getProperty(SCRIPT_PROP_KEYS.SPREADSHEET_ID);
 
@@ -156,6 +156,65 @@ function seedDefaultConfigRows_(configSheet) {
 }
 
 /**
+ * 確保 Info 說明分頁存在（首次初始化會將預設「工作表1 / Sheet1」更名為 Info 並移至首頁）。
+ * 僅寫入 Web App 網址、.ics 訂閱格式與操作指引，嚴禁存入任何明文金鑰。
+ *
+ * @param {GoogleAppsScript.Spreadsheet.Spreadsheet} ss 目標試算表
+ * @returns {{sheetName: string, renamedFromDefault: boolean}} 處理結果
+ */
+function ensureInfoSheet_(ss) {
+  let infoSheet = ss.getSheetByName(SHEET_NAMES.INFO);
+  let renamedFromDefault = false;
+
+  if (!infoSheet) {
+    const defaultSheet = ss.getSheetByName('工作表1') || ss.getSheetByName('Sheet1');
+    if (defaultSheet && typeof defaultSheet.setName === 'function') {
+      defaultSheet.setName(SHEET_NAMES.INFO);
+      infoSheet = defaultSheet;
+      renamedFromDefault = true;
+    } else {
+      infoSheet = ss.insertSheet(SHEET_NAMES.INFO);
+    }
+  }
+
+  if (typeof ss.setActiveSheet === 'function' && typeof ss.moveActiveSheet === 'function') {
+    try {
+      ss.setActiveSheet(infoSheet);
+      ss.moveActiveSheet(1);
+    } catch (moveErr) {
+      Logger.log('[StorageInit] 移動 Info 分頁至首頁略過: %s', moveErr.message);
+    }
+  }
+
+  let webUrl = '（尚未部署 Web App：請點右上方「部署 -> 新增部署作業 -> 網頁應用程式」取得 /exec 網址）';
+  if (typeof resolveWebAppExecUrl_ === 'function') {
+    const resolved = resolveWebAppExecUrl_();
+    if (resolved && resolved.indexOf('https://script.google.com/macros/s/') === 0) {
+      webUrl = resolved;
+    }
+  }
+
+  const rows = [
+    ['項目', '說明與資訊（本頁不含明文金鑰，試算表仍應妥善控管權限）'],
+    ['系統名稱', 'Aeonics — 讓 AI 幫你排程，但絕不碰原本的日曆'],
+    ['Web App /exec 網址', webUrl],
+    ['.ics 訂閱網址格式', '<你的_WebApp_/exec_網址>?format=ics&key=<你的_readonly_金鑰>'],
+    ['首次開通與拿取金鑰', '打開上方 /exec 網址依畫面完成開通；或於 GAS 編輯器執行 setupStep3_MintInitialKeys 重新建立一組金鑰'],
+    ['查看 AI 指令範本', '登入 Web UI「Owner 管理控制台」可即時帶入金鑰複製，或在 GAS 執行 showAiPromptTemplate'],
+    ['更新程式後如何發佈', '貼上新版程式碼後請點右上角「部署 -> 管理部署作業 -> 編輯 -> 建立新版本 -> 部署」（GAS 平台限制無法由 init 自動部署）'],
+    ['最後 init 更新時間', new Date().toISOString()],
+  ];
+
+  infoSheet.getRange(1, 1, rows.length, 2).setValues(rows);
+  infoSheet.setFrozenRows(1);
+
+  return {
+    sheetName: SHEET_NAMES.INFO,
+    renamedFromDefault: renamedFromDefault,
+  };
+}
+
+/**
  * 執行 Phase 1 完整環境初始化（冪等，可重複安全執行）。
  * 1. 綁定 Spreadsheet ID（若有傳入）。
  * 2. 建立 5 張核心工作表與凍結表頭。
@@ -166,13 +225,13 @@ function seedDefaultConfigRows_(configSheet) {
  * @param {string} [spreadsheetId] 目標 Google Sheet ID（若腳本已綁定試算表可省略）
  * @returns {{spreadsheetId: string, createdSheets: string[], seededConfigCount: number, pepperCreated: boolean}} 初始化摘要
  */
-function initializeGateway(spreadsheetId) {
+function initializeGateway_(spreadsheetId) {
   const props = PropertiesService.getScriptProperties();
   if (spreadsheetId && typeof spreadsheetId === 'string' && spreadsheetId.trim()) {
     props.setProperty(SCRIPT_PROP_KEYS.SPREADSHEET_ID, spreadsheetId.trim());
   }
 
-  const ss = getGatewaySpreadsheet();
+  const ss = getGatewaySpreadsheet_();
   if (!props.getProperty(SCRIPT_PROP_KEYS.SPREADSHEET_ID)) {
     props.setProperty(SCRIPT_PROP_KEYS.SPREADSHEET_ID, ss.getId());
   }
@@ -197,8 +256,13 @@ function initializeGateway(spreadsheetId) {
   const configSheet = ss.getSheetByName(SHEET_NAMES.SYSTEM_CONFIG);
   const seededConfigCount = seedDefaultConfigRows_(configSheet);
   const pepperRes = ensureKeyPepper_();
+  const infoRes = ensureInfoSheet_(ss);
 
-  cacheRemoveAll([
+  if (typeof SpreadsheetApp.flush === 'function') {
+    SpreadsheetApp.flush();
+  }
+
+  cacheRemoveAll_([
     CACHE_KEYS.KEYS,
     CACHE_KEYS.CONFIG,
     CACHE_KEYS.EVENTS_ACTIVE,
@@ -210,6 +274,7 @@ function initializeGateway(spreadsheetId) {
     createdSheets: createdSheets,
     seededConfigCount: seededConfigCount,
     pepperCreated: pepperRes.created,
+    infoSheetRenamed: infoRes.renamedFromDefault,
   };
 }
 
@@ -231,10 +296,10 @@ function onGatewaySheetEdit(e) {
 
   const sheetName = sheet.getName();
   if (sheetName === SHEET_NAMES.ACCESS_KEYS) {
-    cacheRemove(CACHE_KEYS.KEYS);
+    cacheRemove_(CACHE_KEYS.KEYS);
     Logger.log('[StorageInit] 偵測到 Access_Keys 變更，已立即清除金鑰快取。');
   } else if (sheetName === SHEET_NAMES.SYSTEM_CONFIG) {
-    cacheRemoveAll([CACHE_KEYS.CONFIG, CACHE_KEYS.CAL_SOURCE]);
+    cacheRemoveAll_([CACHE_KEYS.CONFIG, CACHE_KEYS.CAL_SOURCE]);
     Logger.log('[StorageInit] 偵測到 System_Config 變更，已立即清除設定與日曆快取。');
   }
 }
@@ -244,8 +309,8 @@ function onGatewaySheetEdit(e) {
  *
  * @returns {{installed: boolean, alreadyExists: boolean}} 安裝結果
  */
-function installOnEditTrigger() {
-  const ss = getGatewaySpreadsheet();
+function installOnEditTrigger_() {
+  const ss = getGatewaySpreadsheet_();
   const triggers = ScriptApp.getProjectTriggers();
 
   for (let i = 0; i < triggers.length; i++) {
@@ -264,13 +329,16 @@ function installOnEditTrigger() {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    getGatewaySpreadsheet,
+    getGatewaySpreadsheet: getGatewaySpreadsheet_,
+    getGatewaySpreadsheet_,
     ensureSheetWithHeaders_,
     ensureKeyPepper_,
     bytesToHex_,
     seedDefaultConfigRows_,
-    initializeGateway,
+    initializeGateway: initializeGateway_,
+    initializeGateway_,
     onGatewaySheetEdit,
-    installOnEditTrigger,
+    installOnEditTrigger: installOnEditTrigger_,
+    installOnEditTrigger_,
   };
 }

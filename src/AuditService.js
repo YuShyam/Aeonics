@@ -111,13 +111,13 @@ function serializeSnapshot_(snapshot) {
 function buildAuditRow_(entry) {
   const logId = generateAuditLogId_();
   const timestamp = new Date().toISOString();
-  const actor = sanitizeSheetText(String(entry.actor_key_name || 'ANONYMOUS'));
+  const actor = sanitizeSheetText_(String(entry.actor_key_name || 'ANONYMOUS'));
   const action = String(entry.action_type || 'UNKNOWN');
-  const targetId = sanitizeSheetText(String(entry.target_event_id || ''));
+  const targetId = sanitizeSheetText_(String(entry.target_event_id || ''));
   const beforeJson = serializeSnapshot_(entry.before_snapshot);
   const afterJson = serializeSnapshot_(entry.after_snapshot);
   const status = String(entry.result_status || AUDIT_STATUS.SUCCESS);
-  const remark = sanitizeSheetText(
+  const remark = sanitizeSheetText_(
     String(redactSensitiveData_(entry.remark || ''))
   );
 
@@ -143,12 +143,12 @@ function buildAuditRow_(entry) {
  * @param {Array<Object>} entries 稽核項目陣列
  * @returns {string[]} 已寫入的 log_id 陣列
  */
-function writeAuditLogsBatch(entries) {
+function writeAuditLogsBatch_(entries) {
   if (!Array.isArray(entries) || entries.length === 0) {
     return [];
   }
 
-  const ss = getGatewaySpreadsheet();
+  const ss = getGatewaySpreadsheet_();
   const sheet = ss.getSheetByName(SHEET_NAMES.AUDIT_LOG);
   if (!sheet) {
     throw new Error('找不到 Audit_Log 工作表，請先執行 initializeGateway()。');
@@ -175,8 +175,8 @@ function writeAuditLogsBatch(entries) {
  * @param {Object} entry 稽核內容（見 buildAuditRow_）
  * @returns {string} 已寫入的 log_id
  */
-function writeAuditLog(entry) {
-  const ids = writeAuditLogsBatch([entry]);
+function writeAuditLog_(entry) {
+  const ids = writeAuditLogsBatch_([entry]);
   return ids[0];
 }
 
@@ -186,7 +186,9 @@ if (typeof module !== 'undefined' && module.exports) {
     generateAuditLogId_,
     serializeSnapshot_,
     buildAuditRow_,
-    writeAuditLogsBatch,
-    writeAuditLog,
+    writeAuditLogsBatch: writeAuditLogsBatch_,
+    writeAuditLogsBatch_,
+    writeAuditLog: writeAuditLog_,
+    writeAuditLog_,
   };
 }

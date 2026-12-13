@@ -754,4 +754,54 @@ describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日�
     assert.ok(icsOut.includes('DESCRIPTION:已改約高鐵站見面'));
     assert.ok(icsOut.includes('DTSTART;VALUE=DATE:'));
   });
+
+  it('init() 應將預設「工作表1」更名為 Info（不含明文金鑰）並寫入操作摘要', () => {
+    const freshEnv = installGasMocks();
+    freshEnv.spreadsheet.insertSheet('工作表1');
+    const freshApi = loadPhase1Modules();
+
+    const initOut = freshApi.init('mock-spreadsheet-id-001');
+    assert.equal(initOut.init.infoSheetRenamed, true);
+    assert.equal(freshEnv.spreadsheet.getSheetByName('工作表1'), null);
+
+    const infoSheet = freshEnv.spreadsheet.getSheetByName('Info');
+    assert.ok(infoSheet);
+    const infoText = infoSheet
+      .getRange(1, 1, infoSheet.getLastRow(), 2)
+      .getValues()
+      .map((r) => r.join(' '))
+      .join('\n');
+    assert.ok(infoText.includes('setupStep3_MintInitialKeys'));
+    assert.ok(infoText.includes('Aeonics'));
+    assert.equal(infoText.includes('vcg_'), false);
+  });
+
+  it('GAS 公開函式白名單守門檢查：所有非入口輔助函式必須以底線 _ 結尾隱藏', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const srcDir = path.resolve(__dirname, '../src');
+    const whitelist = new Set([
+      'init',
+      'setupStep3_MintInitialKeys',
+      'showAiPromptTemplate',
+      'doGet',
+      'doPost',
+      'webAppDispatch',
+      'onGatewaySheetEdit',
+      'runDailyMaintenance',
+    ]);
+
+    const exposed = [];
+    for (const file of fs.readdirSync(srcDir).filter((f) => f.endsWith('.js'))) {
+      const code = fs.readFileSync(path.join(srcDir, file), 'utf8');
+      for (const m of code.matchAll(/^function\s+([A-Za-z0-9_]+)\s*\(/gm)) {
+        const fn = m[1];
+        if (!fn.endsWith('_')) {
+          exposed.push(fn);
+        }
+      }
+    }
+
+    assert.deepEqual(exposed.sort(), Array.from(whitelist).sort());
+  });
 });

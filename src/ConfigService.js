@@ -52,7 +52,7 @@ function parseWindowDaysInput_(val, allowZero) {
  * @param {number} daysValue 設定值
  * @returns {number} 實際天數上限
  */
-function resolveEffectiveDays(daysValue) {
+function resolveEffectiveDays_(daysValue) {
   if (daysValue === CONFIG_BOUNDS.ALL_WINDOW_VALUE) {
     return CONFIG_BOUNDS.ALL_WINDOW_TECH_CAP_DAYS;
   }
@@ -106,7 +106,7 @@ function isSafeExternalIcsUrl_(url) {
  * @param {Object} currentConfig 現行完整設定（用於跨欄位檢核，如 audit_keep_rows < audit_max_rows）
  * @returns {{valid: boolean, sanitized?: Object, error?: string}} 驗證結果
  */
-function validateConfigPatch(patch, currentConfig) {
+function validateConfigPatch_(patch, currentConfig) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
     return { valid: false, error: '設定更新內容必須為 JSON 物件。' };
   }
@@ -310,18 +310,18 @@ function parseConfigValue_(key, rawValue) {
  * @param {boolean} [forceRefresh=false] 是否強制忽略快取重讀 Sheet
  * @returns {Object} 完整系統設定物件
  */
-function getSystemConfig(forceRefresh) {
+function getSystemConfig_(forceRefresh) {
   if (!forceRefresh) {
-    const cached = cacheGetJson(CACHE_KEYS.CONFIG);
+    const cached = cacheGetJson_(CACHE_KEYS.CONFIG);
     if (cached && typeof cached === 'object') {
       return cached;
     }
   }
 
-  const ss = getGatewaySpreadsheet();
+  const ss = getGatewaySpreadsheet_();
   const sheet = ss.getSheetByName(SHEET_NAMES.SYSTEM_CONFIG);
   if (!sheet) {
-    throw new Error('找不到 System_Config 工作表，請先執行 initializeGateway()。');
+    throw new Error('找不到 System_Config 工作表，請先執行 initializeGateway_()。');
   }
 
   const config = {
@@ -361,7 +361,7 @@ function getSystemConfig(forceRefresh) {
     }
   }
 
-  cachePutJson(CACHE_KEYS.CONFIG, config, CACHE_LIMITS.CONFIG_TTL_SEC);
+  cachePutJson_(CACHE_KEYS.CONFIG, config, CACHE_LIMITS.CONFIG_TTL_SEC);
   return config;
 }
 
@@ -373,20 +373,20 @@ function getSystemConfig(forceRefresh) {
  * @param {string} [actorKeyName='OWNER'] 操作來源識別名稱
  * @returns {{ok: boolean, status: number, config?: Object, error?: string}} 執行結果信封
  */
-function updateSystemConfig(patch, actorKeyName) {
+function updateSystemConfig_(patch, actorKeyName) {
   const actor = actorKeyName || 'OWNER';
-  const current = getSystemConfig(true);
-  const validation = validateConfigPatch(patch, current);
+  const current = getSystemConfig_(true);
+  const validation = validateConfigPatch_(patch, current);
 
   if (!validation.valid) {
-    return buildApiEnvelope(false, 400, {
+    return buildApiEnvelope_(false, 400, {
       error: 'INVALID_CONFIG',
       message: validation.error,
     });
   }
 
-  const lockOutcome = withScriptLock(function () {
-    const ss = getGatewaySpreadsheet();
+  const lockOutcome = withScriptLock_(function () {
+    const ss = getGatewaySpreadsheet_();
     const sheet = ss.getSheetByName(SHEET_NAMES.SYSTEM_CONFIG);
     const lastRow = sheet.getLastRow();
     const keyRowMap = {};
@@ -429,10 +429,10 @@ function updateSystemConfig(patch, actorKeyName) {
     }
 
     const updated = Object.assign({}, current, sanitized);
-    cachePutJson(CACHE_KEYS.CONFIG, updated, CACHE_LIMITS.CONFIG_TTL_SEC);
-    cacheRemove(CACHE_KEYS.CAL_SOURCE);
+    cachePutJson_(CACHE_KEYS.CONFIG, updated, CACHE_LIMITS.CONFIG_TTL_SEC);
+    cacheRemove_(CACHE_KEYS.CAL_SOURCE);
 
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: actor,
       action_type: AUDIT_ACTIONS.CONFIG_UPDATED,
       before_snapshot: current,
@@ -445,13 +445,13 @@ function updateSystemConfig(patch, actorKeyName) {
   });
 
   if (!lockOutcome.acquired) {
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: actor,
       action_type: AUDIT_ACTIONS.LOCK_TIMEOUT,
       result_status: AUDIT_STATUS.ERROR,
-      remark: 'updateSystemConfig 取得鎖定逾時',
+      remark: 'updateSystemConfig_ 取得鎖定逾時',
     });
-    return buildApiEnvelope(false, 503, {
+    return buildApiEnvelope_(false, 503, {
       error: 'LOCK_TIMEOUT',
       message: '系統忙碌中，請稍後再試。',
     });
@@ -518,7 +518,7 @@ function updateSystemConfig(patch, actorKeyName) {
     );
   }
 
-  return buildApiEnvelope(true, 200, {
+  return buildApiEnvelope_(true, 200, {
     config: updatedConfig,
     warnings: warnings,
   });
@@ -528,10 +528,14 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     isSafeExternalIcsUrl_,
     parseWindowDaysInput_,
-    resolveEffectiveDays,
-    validateConfigPatch,
+    resolveEffectiveDays: resolveEffectiveDays_,
+    resolveEffectiveDays_,
+    validateConfigPatch: validateConfigPatch_,
+    validateConfigPatch_,
     parseConfigValue_,
-    getSystemConfig,
-    updateSystemConfig,
+    getSystemConfig: getSystemConfig_,
+    getSystemConfig_,
+    updateSystemConfig: updateSystemConfig_,
+    updateSystemConfig_,
   };
 }

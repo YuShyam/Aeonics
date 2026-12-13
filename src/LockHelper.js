@@ -12,7 +12,7 @@
  * @param {number} [timeoutMs=CONFIG_BOUNDS.LOCK_TIMEOUT_MS] 等待鎖定逾時毫秒數
  * @returns {{acquired: boolean, result?: T, error?: string}} 執行結果物件
  */
-function withScriptLock(fn, timeoutMs) {
+function withScriptLock_(fn, timeoutMs) {
   if (typeof fn !== 'function') {
     throw new Error('withScriptLock 需要傳入有效的回呼函式');
   }
@@ -48,6 +48,7 @@ function withScriptLock(fn, timeoutMs) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    withScriptLock,
+    withScriptLock: withScriptLock_,
+    withScriptLock_,
   };
 }

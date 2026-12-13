@@ -64,14 +64,24 @@ class MockRange {
 }
 
 class MockSheet {
-  constructor(name) {
+  constructor(name, parentSpreadsheet) {
     this._name = name;
+    this._parent = parentSpreadsheet || null;
     this._rows = [];
     this._frozenRows = 0;
   }
 
   getName() {
     return this._name;
+  }
+
+  setName(newName) {
+    if (this._parent && this._parent._sheets) {
+      this._parent._sheets.delete(this._name);
+      this._parent._sheets.set(newName, this);
+    }
+    this._name = newName;
+    return this;
   }
 
   getLastRow() {
@@ -108,10 +118,14 @@ class MockSpreadsheet {
   }
 
   insertSheet(name) {
-    const sheet = new MockSheet(name);
+    const sheet = new MockSheet(name, this);
     this._sheets.set(name, sheet);
     return sheet;
   }
+
+  setActiveSheet() {}
+
+  moveActiveSheet() {}
 
   getSheets() {
     return Array.from(this._sheets.values());

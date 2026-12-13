@@ -39,15 +39,15 @@ function icsOutput_(icsText) {
  * @param {boolean} [forceRefresh=false] 是否強制略過快取
  * @returns {{events: Array<Object>, window_days: number, timezone: string, source_errors: Array<string>}}
  */
-function getAggregatedCalendarView(forceRefresh) {
-  let config = getSystemConfig(Boolean(forceRefresh));
+function getAggregatedCalendarView_(forceRefresh) {
+  let config = getSystemConfig_(Boolean(forceRefresh));
   let pullChanged = false;
-  if (config.mirror_calendar_id && typeof syncMirrorChangesFromCalendar === 'function') {
-    const syncRes = syncMirrorChangesFromCalendar(config, Boolean(forceRefresh));
+  if (config.mirror_calendar_id && typeof syncMirrorChangesFromCalendar_ === 'function') {
+    const syncRes = syncMirrorChangesFromCalendar_(config, Boolean(forceRefresh));
     pullChanged = Boolean(syncRes && (syncRes.created || syncRes.updated || syncRes.deleted));
   }
-  const sourceRes = fetchReadOnlySourceEvents(Boolean(forceRefresh));
-  const virtualEvents = listActiveVirtualEvents(Boolean(forceRefresh) || pullChanged);
+  const sourceRes = fetchReadOnlySourceEvents_(Boolean(forceRefresh));
+  const virtualEvents = listActiveVirtualEvents_(Boolean(forceRefresh) || pullChanged);
 
   const combined = sourceRes.events.concat(virtualEvents);
   combined.sort(function (a, b) {
@@ -82,12 +82,12 @@ function doGet(e) {
     const rawKey = typeof params.key === 'string' ? params.key : '';
 
     if (format === 'ics') {
-      const auth = verifyAccessKey(rawKey, ROLES.READONLY, 'ICS');
+      const auth = verifyAccessKey_(rawKey, ROLES.READONLY, 'ICS');
       if (!auth.ok) {
         return jsonOutput_(auth);
       }
-      const view = getAggregatedCalendarView(false);
-      const icsContent = buildIcsCalendar(view.events, {
+      const view = getAggregatedCalendarView_(false);
+      const icsContent = buildIcsCalendar_(view.events, {
         calName: 'Aeonics Virtual Calendar',
         timezone: view.timezone,
       });
@@ -95,13 +95,13 @@ function doGet(e) {
     }
 
     if (format === 'json') {
-      const auth = verifyAccessKey(rawKey, ROLES.READONLY, 'API_GET');
+      const auth = verifyAccessKey_(rawKey, ROLES.READONLY, 'API_GET');
       if (!auth.ok) {
         return jsonOutput_(auth);
       }
-      const view = getAggregatedCalendarView(false);
+      const view = getAggregatedCalendarView_(false);
       return jsonOutput_(
-        buildApiEnvelope(true, 200, {
+        buildApiEnvelope_(true, 200, {
           role: auth.role,
           read_past_days: view.read_past_days,
           read_future_days: view.read_future_days,
@@ -119,7 +119,7 @@ function doGet(e) {
 
     if (format === 'health') {
       return jsonOutput_(
-        buildApiEnvelope(true, 200, {
+        buildApiEnvelope_(true, 200, {
           service: 'Aeonics — The Safe Calendar Sandbox & ICS Engine for AI',
           phase: 'Phase 3 (Web UI, ICS Feed & JSON API Ready)',
           endpoints: {
@@ -141,7 +141,7 @@ function doGet(e) {
   } catch (err) {
     Logger.log('[GatewayApi] doGet 未預期錯誤: %s', err.message);
     return jsonOutput_(
-      buildApiEnvelope(false, 500, {
+      buildApiEnvelope_(false, 500, {
         error: 'INTERNAL_ERROR',
         message: '伺服器內部錯誤，請稍後再試。',
       })
@@ -160,7 +160,7 @@ function doPost(e) {
   try {
     if (!e || !e.postData || !e.postData.contents) {
       return jsonOutput_(
-        buildApiEnvelope(false, 400, {
+        buildApiEnvelope_(false, 400, {
           error: 'EMPTY_BODY',
           message: 'POST 請求必須包含 JSON Body。',
         })
@@ -172,7 +172,7 @@ function doPost(e) {
       body = JSON.parse(e.postData.contents);
     } catch (parseErr) {
       return jsonOutput_(
-        buildApiEnvelope(false, 400, {
+        buildApiEnvelope_(false, 400, {
           error: 'INVALID_JSON',
           message: 'JSON Body 解析失敗。',
         })
@@ -181,7 +181,7 @@ function doPost(e) {
 
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return jsonOutput_(
-        buildApiEnvelope(false, 400, {
+        buildApiEnvelope_(false, 400, {
           error: 'INVALID_JSON',
           message: 'JSON Body 必須為物件。',
         })
@@ -193,7 +193,7 @@ function doPost(e) {
     const queryKey =
       e && e.parameter && typeof e.parameter.key === 'string' ? e.parameter.key.trim() : '';
     if (!rawKey && queryKey) {
-      const cfg = getSystemConfig(false);
+      const cfg = getSystemConfig_(false);
       if (cfg && cfg.allow_post_query_key === true) {
         rawKey = queryKey;
         keyFromQuery = true;
@@ -202,7 +202,7 @@ function doPost(e) {
 
     if (keyFromQuery && rawKey.indexOf('vcg_ow_') === 0) {
       return jsonOutput_(
-        buildApiEnvelope(false, 403, {
+        buildApiEnvelope_(false, 403, {
           error: 'OWNER_KEY_IN_QUERY_FORBIDDEN',
           message:
             '基於安全限制，owner 管理員金鑰嚴禁透過 URL Query 傳遞，請改用 JSON Body 或 Web UI。',
@@ -215,11 +215,11 @@ function doPost(e) {
 
     switch (action) {
       case 'list_events': {
-        const auth = verifyAccessKey(rawKey, ROLES.READONLY, 'API');
+        const auth = verifyAccessKey_(rawKey, ROLES.READONLY, 'API');
         if (!auth.ok) return jsonOutput_(auth);
-        const view = getAggregatedCalendarView(Boolean(payload.force_refresh));
+        const view = getAggregatedCalendarView_(Boolean(payload.force_refresh));
         return jsonOutput_(
-          buildApiEnvelope(true, 200, {
+          buildApiEnvelope_(true, 200, {
             role: auth.role,
             read_past_days: view.read_past_days,
             read_future_days: view.read_future_days,
@@ -234,59 +234,59 @@ function doPost(e) {
       }
 
       case 'create_event': {
-        const auth = verifyAccessKey(rawKey, ROLES.CONTRIBUTOR, 'API');
+        const auth = verifyAccessKey_(rawKey, ROLES.CONTRIBUTOR, 'API');
         if (!auth.ok) return jsonOutput_(auth);
-        return jsonOutput_(createVirtualEvent(payload, auth.key_name));
+        return jsonOutput_(createVirtualEvent_(payload, auth.key_name));
       }
 
       case 'reschedule_event': {
-        const auth = verifyAccessKey(rawKey, ROLES.CONTRIBUTOR, 'API');
+        const auth = verifyAccessKey_(rawKey, ROLES.CONTRIBUTOR, 'API');
         if (!auth.ok) return jsonOutput_(auth);
-        return jsonOutput_(rescheduleVirtualEvent(payload, auth.key_name));
+        return jsonOutput_(rescheduleVirtualEvent_(payload, auth.key_name));
       }
 
       case 'delete_event': {
-        const config = getSystemConfig(false);
+        const config = getSystemConfig_(false);
         const requiredRole =
           config.mutation_mode === MUTATION_MODES.DIRECT_WRITE
             ? ROLES.CONTRIBUTOR
             : ROLES.OWNER;
-        const auth = verifyAccessKey(rawKey, requiredRole, 'API');
+        const auth = verifyAccessKey_(rawKey, requiredRole, 'API');
         if (!auth.ok) return jsonOutput_(auth);
-        return jsonOutput_(deleteVirtualEvent(payload.event_id, auth.key_name, auth.role));
+        return jsonOutput_(deleteVirtualEvent_(payload.event_id, auth.key_name, auth.role));
       }
 
       case 'get_config': {
-        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'API');
+        const auth = verifyAccessKey_(rawKey, ROLES.OWNER, 'API');
         if (!auth.ok) return jsonOutput_(auth);
         return jsonOutput_(
-          buildApiEnvelope(true, 200, { config: getSystemConfig(Boolean(payload.force_refresh)) })
+          buildApiEnvelope_(true, 200, { config: getSystemConfig_(Boolean(payload.force_refresh)) })
         );
       }
 
       case 'update_config': {
-        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'API');
+        const auth = verifyAccessKey_(rawKey, ROLES.OWNER, 'API');
         if (!auth.ok) return jsonOutput_(auth);
-        return jsonOutput_(updateSystemConfig(payload, auth.key_name));
+        return jsonOutput_(updateSystemConfig_(payload, auth.key_name));
       }
 
       case 'create_key': {
-        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'API');
+        const auth = verifyAccessKey_(rawKey, ROLES.OWNER, 'API');
         if (!auth.ok) return jsonOutput_(auth);
         return jsonOutput_(
-          createAccessKey(payload.key_name, payload.role, payload.expires_at, auth.key_name)
+          createAccessKey_(payload.key_name, payload.role, payload.expires_at, auth.key_name)
         );
       }
 
       case 'revoke_key': {
-        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'API');
+        const auth = verifyAccessKey_(rawKey, ROLES.OWNER, 'API');
         if (!auth.ok) return jsonOutput_(auth);
-        return jsonOutput_(revokeAccessKey(payload.target, auth.key_name));
+        return jsonOutput_(revokeAccessKey_(payload.target, auth.key_name));
       }
 
       default:
         return jsonOutput_(
-          buildApiEnvelope(false, 400, {
+          buildApiEnvelope_(false, 400, {
             error: 'UNKNOWN_ACTION',
             message: '不支援的 action：' + (action || '(空)'),
           })
@@ -295,7 +295,7 @@ function doPost(e) {
   } catch (err) {
     Logger.log('[GatewayApi] doPost 未預期錯誤: %s', err.message);
     return jsonOutput_(
-      buildApiEnvelope(false, 500, {
+      buildApiEnvelope_(false, 500, {
         error: 'INTERNAL_ERROR',
         message: '伺服器內部錯誤，請稍後再試。',
       })
@@ -305,7 +305,8 @@ function doPost(e) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    getAggregatedCalendarView,
+    getAggregatedCalendarView: getAggregatedCalendarView_,
+    getAggregatedCalendarView_,
     doGet,
     doPost,
   };

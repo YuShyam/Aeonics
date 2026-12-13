@@ -74,7 +74,7 @@ function isFirstRunSetupAllowed_() {
 function webAppDispatch(request) {
   try {
     if (!request || typeof request !== 'object' || Array.isArray(request)) {
-      return buildApiEnvelope(false, 400, {
+      return buildApiEnvelope_(false, 400, {
         error: 'INVALID_REQUEST',
         message: '請求格式錯誤。',
       });
@@ -89,19 +89,19 @@ function webAppDispatch(request) {
     switch (action) {
       case 'check_setup_status': {
         if (!isFirstRunSetupAllowed_()) {
-          return buildApiEnvelope(true, 200, { setup_required: false });
+          return buildApiEnvelope_(true, 200, { setup_required: false });
         }
-        return buildApiEnvelope(true, 200, {
+        return buildApiEnvelope_(true, 200, {
           setup_required: true,
           calendars: listAvailableGoogleCalendars_(),
           web_app_url: resolveWebAppExecUrl_(),
-          defaults: getSystemConfig(false),
+          defaults: getSystemConfig_(false),
         });
       }
 
       case 'complete_first_run_setup': {
         const props = PropertiesService.getScriptProperties();
-        const claimLock = withScriptLock(function () {
+        const claimLock = withScriptLock_(function () {
           if (props.getProperty(SCRIPT_PROP_KEYS.FIRST_RUN_LOCKED) || loadKeyIndex_(true).length > 0) {
             return { alreadyInitialized: true };
           }
@@ -110,13 +110,13 @@ function webAppDispatch(request) {
         });
 
         if (!claimLock.acquired) {
-          return buildApiEnvelope(false, 503, {
+          return buildApiEnvelope_(false, 503, {
             error: 'LOCK_TIMEOUT',
             message: '系統忙碌中，請稍後再試。',
           });
         }
         if (claimLock.result.alreadyInitialized) {
-          return buildApiEnvelope(false, 403, {
+          return buildApiEnvelope_(false, 403, {
             error: 'ALREADY_INITIALIZED',
             message: '系統已完成開通，請使用 Owner 金鑰登入管理。',
           });
@@ -124,7 +124,7 @@ function webAppDispatch(request) {
 
         let keysMinted = false;
         try {
-          saveWebAppExecUrlIfValid(payload.web_app_url);
+          saveWebAppExecUrlIfValid_(payload.web_app_url);
 
           const configPatch = {};
           const allowedSetupFields = [
@@ -146,16 +146,16 @@ function webAppDispatch(request) {
 
           let cfgRes = null;
           if (Object.keys(configPatch).length > 0) {
-            cfgRes = updateSystemConfig(configPatch, 'FIRST_RUN_WIZARD');
+            cfgRes = updateSystemConfig_(configPatch, 'FIRST_RUN_WIZARD');
             if (!cfgRes.ok) {
               props.deleteProperty(SCRIPT_PROP_KEYS.FIRST_RUN_LOCKED);
               return cfgRes;
             }
           }
 
-          const roRes = createAccessKey('Rainlendar_ICS', ROLES.READONLY, '', 'FIRST_RUN_WIZARD');
-          const ctRes = createAccessKey('AI_Agent_Main', ROLES.CONTRIBUTOR, '', 'FIRST_RUN_WIZARD');
-          const owRes = createAccessKey('Owner_Admin', ROLES.OWNER, '', 'FIRST_RUN_WIZARD');
+          const roRes = createAccessKey_('Rainlendar_ICS', ROLES.READONLY, '', 'FIRST_RUN_WIZARD');
+          const ctRes = createAccessKey_('AI_Agent_Main', ROLES.CONTRIBUTOR, '', 'FIRST_RUN_WIZARD');
+          const owRes = createAccessKey_('Owner_Admin', ROLES.OWNER, '', 'FIRST_RUN_WIZARD');
           if (!roRes.ok || !ctRes.ok || !owRes.ok) {
             throw new Error('建立起始金鑰失敗');
           }
@@ -163,9 +163,9 @@ function webAppDispatch(request) {
 
           const execUrl = resolveWebAppExecUrl_(payload.web_app_url);
           const icsUrl = execUrl + '?format=ics&key=' + roRes.key.raw_key;
-          const aiAgentPrompt = buildAiAgentPrompt(execUrl, ctRes.key.raw_key);
+          const aiAgentPrompt = buildAiAgentPrompt_(execUrl, ctRes.key.raw_key);
 
-          return buildApiEnvelope(true, 200, {
+          return buildApiEnvelope_(true, 200, {
             web_app_url: execUrl,
             ics_subscribe_url: icsUrl,
             ai_agent_prompt: aiAgentPrompt,
@@ -181,74 +181,74 @@ function webAppDispatch(request) {
       }
 
       case 'bootstrap': {
-        const auth = verifyAccessKey(rawKey, ROLES.READONLY, 'WEB');
+        const auth = verifyAccessKey_(rawKey, ROLES.READONLY, 'WEB');
         if (!auth.ok) return auth;
 
-        const view = getAggregatedCalendarView(Boolean(payload.force_refresh));
-        return buildApiEnvelope(true, 200, {
+        const view = getAggregatedCalendarView_(Boolean(payload.force_refresh));
+        return buildApiEnvelope_(true, 200, {
           role: auth.role,
           key_name: auth.key_name,
           key_prefix: auth.key_prefix,
           web_app_url: resolveWebAppExecUrl_(),
           view: view,
-          config: auth.role === ROLES.OWNER ? getSystemConfig(false) : null,
+          config: auth.role === ROLES.OWNER ? getSystemConfig_(false) : null,
         });
       }
 
       case 'list_events': {
-        const auth = verifyAccessKey(rawKey, ROLES.READONLY, 'WEB');
+        const auth = verifyAccessKey_(rawKey, ROLES.READONLY, 'WEB');
         if (!auth.ok) return auth;
-        return buildApiEnvelope(true, 200, {
-          view: getAggregatedCalendarView(Boolean(payload.force_refresh)),
+        return buildApiEnvelope_(true, 200, {
+          view: getAggregatedCalendarView_(Boolean(payload.force_refresh)),
         });
       }
 
       case 'create_event': {
-        const auth = verifyAccessKey(rawKey, ROLES.CONTRIBUTOR, 'WEB');
+        const auth = verifyAccessKey_(rawKey, ROLES.CONTRIBUTOR, 'WEB');
         if (!auth.ok) return auth;
-        return createVirtualEvent(payload, auth.key_name);
+        return createVirtualEvent_(payload, auth.key_name);
       }
 
       case 'reschedule_event': {
-        const auth = verifyAccessKey(rawKey, ROLES.CONTRIBUTOR, 'WEB');
+        const auth = verifyAccessKey_(rawKey, ROLES.CONTRIBUTOR, 'WEB');
         if (!auth.ok) return auth;
-        return rescheduleVirtualEvent(payload, auth.key_name);
+        return rescheduleVirtualEvent_(payload, auth.key_name);
       }
 
       case 'delete_event': {
-        const config = getSystemConfig(false);
+        const config = getSystemConfig_(false);
         const requiredRole =
           config.mutation_mode === MUTATION_MODES.DIRECT_WRITE
             ? ROLES.CONTRIBUTOR
             : ROLES.OWNER;
-        const auth = verifyAccessKey(rawKey, requiredRole, 'WEB');
+        const auth = verifyAccessKey_(rawKey, requiredRole, 'WEB');
         if (!auth.ok) return auth;
-        return deleteVirtualEvent(payload.event_id, auth.key_name, auth.role);
+        return deleteVirtualEvent_(payload.event_id, auth.key_name, auth.role);
       }
 
       case 'owner_get_admin_data': {
-        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'WEB');
+        const auth = verifyAccessKey_(rawKey, ROLES.OWNER, 'WEB');
         if (!auth.ok) return auth;
-        const cfg = getSystemConfig(true);
+        const cfg = getSystemConfig_(true);
         const execUrl = resolveWebAppExecUrl_();
-        return buildApiEnvelope(true, 200, {
+        return buildApiEnvelope_(true, 200, {
           config: cfg,
           calendars: listAvailableGoogleCalendars_(),
           keys: listSafeKeys_(),
           web_app_url: execUrl,
           ics_url_template: execUrl + '?format=ics&key=<貼上你的_readonly_金鑰>',
-          ai_agent_prompt_template: buildAiAgentPrompt(execUrl, '<貼上你的_contributor_金鑰>', cfg),
+          ai_agent_prompt_template: buildAiAgentPrompt_(execUrl, '<貼上你的_contributor_金鑰>', cfg),
         });
       }
 
       case 'update_config': {
-        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'WEB');
+        const auth = verifyAccessKey_(rawKey, ROLES.OWNER, 'WEB');
         if (!auth.ok) return auth;
-        const res = updateSystemConfig(payload, auth.key_name);
+        const res = updateSystemConfig_(payload, auth.key_name);
         if (res.ok && res.config) {
           const execUrl = resolveWebAppExecUrl_();
           res.ics_url_template = execUrl + '?format=ics&key=<貼上你的_readonly_金鑰>';
-          res.ai_agent_prompt_template = buildAiAgentPrompt(
+          res.ai_agent_prompt_template = buildAiAgentPrompt_(
             execUrl,
             '<貼上你的_contributor_金鑰>',
             res.config
@@ -258,9 +258,9 @@ function webAppDispatch(request) {
       }
 
       case 'create_key': {
-        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'WEB');
+        const auth = verifyAccessKey_(rawKey, ROLES.OWNER, 'WEB');
         if (!auth.ok) return auth;
-        const res = createAccessKey(
+        const res = createAccessKey_(
           payload.key_name,
           payload.role,
           payload.expires_at,
@@ -271,27 +271,27 @@ function webAppDispatch(request) {
             res.ics_subscribe_url =
               resolveWebAppExecUrl_() + '?format=ics&key=' + res.key.raw_key;
           } else if (res.key.role === ROLES.CONTRIBUTOR) {
-            res.ai_agent_prompt = buildAiAgentPrompt(null, res.key.raw_key);
+            res.ai_agent_prompt = buildAiAgentPrompt_(null, res.key.raw_key);
           }
         }
         return res;
       }
 
       case 'revoke_key': {
-        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'WEB');
+        const auth = verifyAccessKey_(rawKey, ROLES.OWNER, 'WEB');
         if (!auth.ok) return auth;
-        return revokeAccessKey(payload.target, auth.key_name);
+        return revokeAccessKey_(payload.target, auth.key_name);
       }
 
       default:
-        return buildApiEnvelope(false, 400, {
+        return buildApiEnvelope_(false, 400, {
           error: 'UNKNOWN_ACTION',
           message: '不支援的 Web UI 操作：' + (action || '(空)'),
         });
     }
   } catch (err) {
     Logger.log('[WebAppController] webAppDispatch 未預期錯誤: %s', err.message);
-    return buildApiEnvelope(false, 500, {
+    return buildApiEnvelope_(false, 500, {
       error: 'INTERNAL_ERROR',
       message: '伺服器發生錯誤，請稍後再試。',
     });

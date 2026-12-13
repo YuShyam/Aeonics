@@ -80,7 +80,7 @@ function foldIcsLine_(line) {
  * @param {Object} [options={}] 選用參數（calName, timezone）
  * @returns {string} 完整 RFC 5545 .ics 內容（使用 CRLF 換行）
  */
-function buildIcsCalendar(events, options) {
+function buildIcsCalendar_(events, options) {
   const opts = options || {};
   const calName = opts.calName || 'Aeonics Virtual Calendar';
   const timezone = opts.timezone || DEFAULT_CONFIG.timezone;
@@ -161,6 +161,7 @@ if (typeof module !== 'undefined' && module.exports) {
     formatIcsUtc_,
     formatIcsDateOnly_,
     foldIcsLine_,
-    buildIcsCalendar,
+    buildIcsCalendar: buildIcsCalendar_,
+    buildIcsCalendar_,
   };
 }

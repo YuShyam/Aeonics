@@ -18,7 +18,7 @@ function getScriptCache_() {
  * @param {string} key 快取鍵名
  * @returns {*|null} 反序列化後的物件；未命中或解析失敗時回傳 null
  */
-function cacheGetJson(key) {
+function cacheGetJson_(key) {
   if (!key || typeof key !== 'string') {
     return null;
   }
@@ -43,7 +43,7 @@ function cacheGetJson(key) {
  * @param {number} ttlSeconds 存活時間（秒，GAS 上限 21600 秒）
  * @returns {boolean} 是否成功寫入快取
  */
-function cachePutJson(key, value, ttlSeconds) {
+function cachePutJson_(key, value, ttlSeconds) {
   if (!key || typeof key !== 'string') {
     return false;
   }
@@ -73,7 +73,7 @@ function cachePutJson(key, value, ttlSeconds) {
  *
  * @param {string} key 快取鍵名
  */
-function cacheRemove(key) {
+function cacheRemove_(key) {
   if (!key || typeof key !== 'string') {
     return;
   }
@@ -89,7 +89,7 @@ function cacheRemove(key) {
  *
  * @param {string[]} keys 快取鍵名陣列
  */
-function cacheRemoveAll(keys) {
+function cacheRemoveAll_(keys) {
   if (!Array.isArray(keys) || keys.length === 0) {
     return;
   }
@@ -102,9 +102,13 @@ function cacheRemoveAll(keys) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    cacheGetJson,
-    cachePutJson,
-    cacheRemove,
-    cacheRemoveAll,
+    cacheGetJson: cacheGetJson_,
+    cacheGetJson_,
+    cachePutJson: cachePutJson_,
+    cachePutJson_,
+    cacheRemove: cacheRemove_,
+    cacheRemove_,
+    cacheRemoveAll: cacheRemoveAll_,
+    cacheRemoveAll_,
   };
 }

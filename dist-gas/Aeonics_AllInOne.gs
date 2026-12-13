@@ -18,6 +18,7 @@
 
 /** @const {Object<string, string>} 工作表名稱定義 */
 const SHEET_NAMES = Object.freeze({
+  INFO: 'Info',
   VIRTUAL_EVENTS: 'Virtual_Events',
   AUDIT_LOG: 'Audit_Log',
   ACCESS_KEYS: 'Access_Keys',
@@ -240,7 +241,7 @@ const CONFIG_DESCRIPTIONS = Object.freeze({
  * @param {*} value 待寫入的儲存格值
  * @returns {*} 消毒後的值
  */
-function sanitizeSheetText(value) {
+function sanitizeSheetText_(value) {
   if (typeof value !== 'string' || value.length === 0) {
     return value;
   }
@@ -259,7 +260,7 @@ function sanitizeSheetText(value) {
  * @param {Object} [payload={}] 成功資料或錯誤細節
  * @returns {{ok: boolean, status: number, timestamp: string}} 統一信封物件
  */
-function buildApiEnvelope(ok, status, payload) {
+function buildApiEnvelope_(ok, status, payload) {
   const base = {
     ok: Boolean(ok),
     status: status,
@@ -294,7 +295,7 @@ function getScriptCache_() {
  * @param {string} key 快取鍵名
  * @returns {*|null} 反序列化後的物件；未命中或解析失敗時回傳 null
  */
-function cacheGetJson(key) {
+function cacheGetJson_(key) {
   if (!key || typeof key !== 'string') {
     return null;
   }
@@ -319,7 +320,7 @@ function cacheGetJson(key) {
  * @param {number} ttlSeconds 存活時間（秒，GAS 上限 21600 秒）
  * @returns {boolean} 是否成功寫入快取
  */
-function cachePutJson(key, value, ttlSeconds) {
+function cachePutJson_(key, value, ttlSeconds) {
   if (!key || typeof key !== 'string') {
     return false;
   }
@@ -349,7 +350,7 @@ function cachePutJson(key, value, ttlSeconds) {
  *
  * @param {string} key 快取鍵名
  */
-function cacheRemove(key) {
+function cacheRemove_(key) {
   if (!key || typeof key !== 'string') {
     return;
   }
@@ -365,7 +366,7 @@ function cacheRemove(key) {
  *
  * @param {string[]} keys 快取鍵名陣列
  */
-function cacheRemoveAll(keys) {
+function cacheRemoveAll_(keys) {
   if (!Array.isArray(keys) || keys.length === 0) {
     return;
   }
@@ -393,7 +394,7 @@ function cacheRemoveAll(keys) {
  * @param {number} [timeoutMs=CONFIG_BOUNDS.LOCK_TIMEOUT_MS] 等待鎖定逾時毫秒數
  * @returns {{acquired: boolean, result?: T, error?: string}} 執行結果物件
  */
-function withScriptLock(fn, timeoutMs) {
+function withScriptLock_(fn, timeoutMs) {
   if (typeof fn !== 'function') {
     throw new Error('withScriptLock 需要傳入有效的回呼函式');
   }
@@ -441,7 +442,7 @@ function withScriptLock(fn, timeoutMs) {
  * @returns {GoogleAppsScript.Spreadsheet.Spreadsheet} 目標試算表實例
  * @throws {Error} 無法解析試算表時直接拋錯拒絕執行
  */
-function getGatewaySpreadsheet() {
+function getGatewaySpreadsheet_() {
   const props = PropertiesService.getScriptProperties();
   const sheetId = props.getProperty(SCRIPT_PROP_KEYS.SPREADSHEET_ID);
 
@@ -588,6 +589,65 @@ function seedDefaultConfigRows_(configSheet) {
 }
 
 /**
+ * 確保 Info 說明分頁存在（首次初始化會將預設「工作表1 / Sheet1」更名為 Info 並移至首頁）。
+ * 僅寫入 Web App 網址、.ics 訂閱格式與操作指引，嚴禁存入任何明文金鑰。
+ *
+ * @param {GoogleAppsScript.Spreadsheet.Spreadsheet} ss 目標試算表
+ * @returns {{sheetName: string, renamedFromDefault: boolean}} 處理結果
+ */
+function ensureInfoSheet_(ss) {
+  let infoSheet = ss.getSheetByName(SHEET_NAMES.INFO);
+  let renamedFromDefault = false;
+
+  if (!infoSheet) {
+    const defaultSheet = ss.getSheetByName('工作表1') || ss.getSheetByName('Sheet1');
+    if (defaultSheet && typeof defaultSheet.setName === 'function') {
+      defaultSheet.setName(SHEET_NAMES.INFO);
+      infoSheet = defaultSheet;
+      renamedFromDefault = true;
+    } else {
+      infoSheet = ss.insertSheet(SHEET_NAMES.INFO);
+    }
+  }
+
+  if (typeof ss.setActiveSheet === 'function' && typeof ss.moveActiveSheet === 'function') {
+    try {
+      ss.setActiveSheet(infoSheet);
+      ss.moveActiveSheet(1);
+    } catch (moveErr) {
+      Logger.log('[StorageInit] 移動 Info 分頁至首頁略過: %s', moveErr.message);
+    }
+  }
+
+  let webUrl = '（尚未部署 Web App：請點右上方「部署 -> 新增部署作業 -> 網頁應用程式」取得 /exec 網址）';
+  if (typeof resolveWebAppExecUrl_ === 'function') {
+    const resolved = resolveWebAppExecUrl_();
+    if (resolved && resolved.indexOf('https://script.google.com/macros/s/') === 0) {
+      webUrl = resolved;
+    }
+  }
+
+  const rows = [
+    ['項目', '說明與資訊（本頁不含明文金鑰，試算表仍應妥善控管權限）'],
+    ['系統名稱', 'Aeonics — 讓 AI 幫你排程，但絕不碰原本的日曆'],
+    ['Web App /exec 網址', webUrl],
+    ['.ics 訂閱網址格式', '<你的_WebApp_/exec_網址>?format=ics&key=<你的_readonly_金鑰>'],
+    ['首次開通與拿取金鑰', '打開上方 /exec 網址依畫面完成開通；或於 GAS 編輯器執行 setupStep3_MintInitialKeys 重新建立一組金鑰'],
+    ['查看 AI 指令範本', '登入 Web UI「Owner 管理控制台」可即時帶入金鑰複製，或在 GAS 執行 showAiPromptTemplate'],
+    ['更新程式後如何發佈', '貼上新版程式碼後請點右上角「部署 -> 管理部署作業 -> 編輯 -> 建立新版本 -> 部署」（GAS 平台限制無法由 init 自動部署）'],
+    ['最後 init 更新時間', new Date().toISOString()],
+  ];
+
+  infoSheet.getRange(1, 1, rows.length, 2).setValues(rows);
+  infoSheet.setFrozenRows(1);
+
+  return {
+    sheetName: SHEET_NAMES.INFO,
+    renamedFromDefault: renamedFromDefault,
+  };
+}
+
+/**
  * 執行 Phase 1 完整環境初始化（冪等，可重複安全執行）。
  * 1. 綁定 Spreadsheet ID（若有傳入）。
  * 2. 建立 5 張核心工作表與凍結表頭。
@@ -598,13 +658,13 @@ function seedDefaultConfigRows_(configSheet) {
  * @param {string} [spreadsheetId] 目標 Google Sheet ID（若腳本已綁定試算表可省略）
  * @returns {{spreadsheetId: string, createdSheets: string[], seededConfigCount: number, pepperCreated: boolean}} 初始化摘要
  */
-function initializeGateway(spreadsheetId) {
+function initializeGateway_(spreadsheetId) {
   const props = PropertiesService.getScriptProperties();
   if (spreadsheetId && typeof spreadsheetId === 'string' && spreadsheetId.trim()) {
     props.setProperty(SCRIPT_PROP_KEYS.SPREADSHEET_ID, spreadsheetId.trim());
   }
 
-  const ss = getGatewaySpreadsheet();
+  const ss = getGatewaySpreadsheet_();
   if (!props.getProperty(SCRIPT_PROP_KEYS.SPREADSHEET_ID)) {
     props.setProperty(SCRIPT_PROP_KEYS.SPREADSHEET_ID, ss.getId());
   }
@@ -629,8 +689,13 @@ function initializeGateway(spreadsheetId) {
   const configSheet = ss.getSheetByName(SHEET_NAMES.SYSTEM_CONFIG);
   const seededConfigCount = seedDefaultConfigRows_(configSheet);
   const pepperRes = ensureKeyPepper_();
+  const infoRes = ensureInfoSheet_(ss);
 
-  cacheRemoveAll([
+  if (typeof SpreadsheetApp.flush === 'function') {
+    SpreadsheetApp.flush();
+  }
+
+  cacheRemoveAll_([
     CACHE_KEYS.KEYS,
     CACHE_KEYS.CONFIG,
     CACHE_KEYS.EVENTS_ACTIVE,
@@ -642,6 +707,7 @@ function initializeGateway(spreadsheetId) {
     createdSheets: createdSheets,
     seededConfigCount: seededConfigCount,
     pepperCreated: pepperRes.created,
+    infoSheetRenamed: infoRes.renamedFromDefault,
   };
 }
 
@@ -663,10 +729,10 @@ function onGatewaySheetEdit(e) {
 
   const sheetName = sheet.getName();
   if (sheetName === SHEET_NAMES.ACCESS_KEYS) {
-    cacheRemove(CACHE_KEYS.KEYS);
+    cacheRemove_(CACHE_KEYS.KEYS);
     Logger.log('[StorageInit] 偵測到 Access_Keys 變更，已立即清除金鑰快取。');
   } else if (sheetName === SHEET_NAMES.SYSTEM_CONFIG) {
-    cacheRemoveAll([CACHE_KEYS.CONFIG, CACHE_KEYS.CAL_SOURCE]);
+    cacheRemoveAll_([CACHE_KEYS.CONFIG, CACHE_KEYS.CAL_SOURCE]);
     Logger.log('[StorageInit] 偵測到 System_Config 變更，已立即清除設定與日曆快取。');
   }
 }
@@ -676,8 +742,8 @@ function onGatewaySheetEdit(e) {
  *
  * @returns {{installed: boolean, alreadyExists: boolean}} 安裝結果
  */
-function installOnEditTrigger() {
-  const ss = getGatewaySpreadsheet();
+function installOnEditTrigger_() {
+  const ss = getGatewaySpreadsheet_();
   const triggers = ScriptApp.getProjectTriggers();
 
   for (let i = 0; i < triggers.length; i++) {
@@ -810,13 +876,13 @@ function serializeSnapshot_(snapshot) {
 function buildAuditRow_(entry) {
   const logId = generateAuditLogId_();
   const timestamp = new Date().toISOString();
-  const actor = sanitizeSheetText(String(entry.actor_key_name || 'ANONYMOUS'));
+  const actor = sanitizeSheetText_(String(entry.actor_key_name || 'ANONYMOUS'));
   const action = String(entry.action_type || 'UNKNOWN');
-  const targetId = sanitizeSheetText(String(entry.target_event_id || ''));
+  const targetId = sanitizeSheetText_(String(entry.target_event_id || ''));
   const beforeJson = serializeSnapshot_(entry.before_snapshot);
   const afterJson = serializeSnapshot_(entry.after_snapshot);
   const status = String(entry.result_status || AUDIT_STATUS.SUCCESS);
-  const remark = sanitizeSheetText(
+  const remark = sanitizeSheetText_(
     String(redactSensitiveData_(entry.remark || ''))
   );
 
@@ -842,12 +908,12 @@ function buildAuditRow_(entry) {
  * @param {Array<Object>} entries 稽核項目陣列
  * @returns {string[]} 已寫入的 log_id 陣列
  */
-function writeAuditLogsBatch(entries) {
+function writeAuditLogsBatch_(entries) {
   if (!Array.isArray(entries) || entries.length === 0) {
     return [];
   }
 
-  const ss = getGatewaySpreadsheet();
+  const ss = getGatewaySpreadsheet_();
   const sheet = ss.getSheetByName(SHEET_NAMES.AUDIT_LOG);
   if (!sheet) {
     throw new Error('找不到 Audit_Log 工作表，請先執行 initializeGateway()。');
@@ -874,8 +940,8 @@ function writeAuditLogsBatch(entries) {
  * @param {Object} entry 稽核內容（見 buildAuditRow_）
  * @returns {string} 已寫入的 log_id
  */
-function writeAuditLog(entry) {
-  const ids = writeAuditLogsBatch([entry]);
+function writeAuditLog_(entry) {
+  const ids = writeAuditLogsBatch_([entry]);
   return ids[0];
 }
 
@@ -936,7 +1002,7 @@ function parseWindowDaysInput_(val, allowZero) {
  * @param {number} daysValue 設定值
  * @returns {number} 實際天數上限
  */
-function resolveEffectiveDays(daysValue) {
+function resolveEffectiveDays_(daysValue) {
   if (daysValue === CONFIG_BOUNDS.ALL_WINDOW_VALUE) {
     return CONFIG_BOUNDS.ALL_WINDOW_TECH_CAP_DAYS;
   }
@@ -990,7 +1056,7 @@ function isSafeExternalIcsUrl_(url) {
  * @param {Object} currentConfig 現行完整設定（用於跨欄位檢核，如 audit_keep_rows < audit_max_rows）
  * @returns {{valid: boolean, sanitized?: Object, error?: string}} 驗證結果
  */
-function validateConfigPatch(patch, currentConfig) {
+function validateConfigPatch_(patch, currentConfig) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
     return { valid: false, error: '設定更新內容必須為 JSON 物件。' };
   }
@@ -1194,18 +1260,18 @@ function parseConfigValue_(key, rawValue) {
  * @param {boolean} [forceRefresh=false] 是否強制忽略快取重讀 Sheet
  * @returns {Object} 完整系統設定物件
  */
-function getSystemConfig(forceRefresh) {
+function getSystemConfig_(forceRefresh) {
   if (!forceRefresh) {
-    const cached = cacheGetJson(CACHE_KEYS.CONFIG);
+    const cached = cacheGetJson_(CACHE_KEYS.CONFIG);
     if (cached && typeof cached === 'object') {
       return cached;
     }
   }
 
-  const ss = getGatewaySpreadsheet();
+  const ss = getGatewaySpreadsheet_();
   const sheet = ss.getSheetByName(SHEET_NAMES.SYSTEM_CONFIG);
   if (!sheet) {
-    throw new Error('找不到 System_Config 工作表，請先執行 initializeGateway()。');
+    throw new Error('找不到 System_Config 工作表，請先執行 initializeGateway_()。');
   }
 
   const config = {
@@ -1245,7 +1311,7 @@ function getSystemConfig(forceRefresh) {
     }
   }
 
-  cachePutJson(CACHE_KEYS.CONFIG, config, CACHE_LIMITS.CONFIG_TTL_SEC);
+  cachePutJson_(CACHE_KEYS.CONFIG, config, CACHE_LIMITS.CONFIG_TTL_SEC);
   return config;
 }
 
@@ -1257,20 +1323,20 @@ function getSystemConfig(forceRefresh) {
  * @param {string} [actorKeyName='OWNER'] 操作來源識別名稱
  * @returns {{ok: boolean, status: number, config?: Object, error?: string}} 執行結果信封
  */
-function updateSystemConfig(patch, actorKeyName) {
+function updateSystemConfig_(patch, actorKeyName) {
   const actor = actorKeyName || 'OWNER';
-  const current = getSystemConfig(true);
-  const validation = validateConfigPatch(patch, current);
+  const current = getSystemConfig_(true);
+  const validation = validateConfigPatch_(patch, current);
 
   if (!validation.valid) {
-    return buildApiEnvelope(false, 400, {
+    return buildApiEnvelope_(false, 400, {
       error: 'INVALID_CONFIG',
       message: validation.error,
     });
   }
 
-  const lockOutcome = withScriptLock(function () {
-    const ss = getGatewaySpreadsheet();
+  const lockOutcome = withScriptLock_(function () {
+    const ss = getGatewaySpreadsheet_();
     const sheet = ss.getSheetByName(SHEET_NAMES.SYSTEM_CONFIG);
     const lastRow = sheet.getLastRow();
     const keyRowMap = {};
@@ -1313,10 +1379,10 @@ function updateSystemConfig(patch, actorKeyName) {
     }
 
     const updated = Object.assign({}, current, sanitized);
-    cachePutJson(CACHE_KEYS.CONFIG, updated, CACHE_LIMITS.CONFIG_TTL_SEC);
-    cacheRemove(CACHE_KEYS.CAL_SOURCE);
+    cachePutJson_(CACHE_KEYS.CONFIG, updated, CACHE_LIMITS.CONFIG_TTL_SEC);
+    cacheRemove_(CACHE_KEYS.CAL_SOURCE);
 
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: actor,
       action_type: AUDIT_ACTIONS.CONFIG_UPDATED,
       before_snapshot: current,
@@ -1329,13 +1395,13 @@ function updateSystemConfig(patch, actorKeyName) {
   });
 
   if (!lockOutcome.acquired) {
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: actor,
       action_type: AUDIT_ACTIONS.LOCK_TIMEOUT,
       result_status: AUDIT_STATUS.ERROR,
-      remark: 'updateSystemConfig 取得鎖定逾時',
+      remark: 'updateSystemConfig_ 取得鎖定逾時',
     });
-    return buildApiEnvelope(false, 503, {
+    return buildApiEnvelope_(false, 503, {
       error: 'LOCK_TIMEOUT',
       message: '系統忙碌中，請稍後再試。',
     });
@@ -1402,7 +1468,7 @@ function updateSystemConfig(patch, actorKeyName) {
     );
   }
 
-  return buildApiEnvelope(true, 200, {
+  return buildApiEnvelope_(true, 200, {
     config: updatedConfig,
     warnings: warnings,
   });
@@ -1468,7 +1534,7 @@ function generateHighEntropyTokenHex_() {
  * @param {string} rawKey 原始明文金鑰
  * @returns {string} 小寫十六進位 HMAC-SHA-512 雜湊值
  */
-function computeKeyHmac(rawKey) {
+function computeKeyHmac_(rawKey) {
   if (typeof rawKey !== 'string' || rawKey.length === 0) {
     throw new Error('無效的金鑰輸入');
   }
@@ -1489,7 +1555,7 @@ function computeKeyHmac(rawKey) {
  * @param {string} b 字串 B
  * @returns {boolean} 兩字串是否完全相等
  */
-function constantTimeEqual(a, b) {
+function constantTimeEqual_(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') {
     return false;
   }
@@ -1517,7 +1583,7 @@ function checkAuthRateLimit_(bucketKey) {
   const safeBucket = String(bucketKey || 'GLOBAL').replace(/[^A-Za-z0-9_]/g, '').slice(0, 16);
   const minuteSlice = Math.floor(Date.now() / 60000);
   const cacheKey = CACHE_KEYS.AUTH_FAIL_PREFIX + safeBucket + '_' + minuteSlice;
-  const current = cacheGetJson(cacheKey);
+  const current = cacheGetJson_(cacheKey);
   const count = typeof current === 'number' ? current : 0;
   return {
     blocked: count >= CACHE_LIMITS.AUTH_FAIL_MAX_PER_MIN,
@@ -1533,7 +1599,7 @@ function checkAuthRateLimit_(bucketKey) {
  * @param {number} currentCount 目前計數
  */
 function incrementAuthFailCount_(cacheKey, currentCount) {
-  cachePutJson(cacheKey, currentCount + 1, CACHE_LIMITS.AUTH_FAIL_WINDOW_SEC + 10);
+  cachePutJson_(cacheKey, currentCount + 1, CACHE_LIMITS.AUTH_FAIL_WINDOW_SEC + 10);
 }
 
 /**
@@ -1544,13 +1610,13 @@ function incrementAuthFailCount_(cacheKey, currentCount) {
  */
 function loadKeyIndex_(forceRefresh) {
   if (!forceRefresh) {
-    const cached = cacheGetJson(CACHE_KEYS.KEYS);
+    const cached = cacheGetJson_(CACHE_KEYS.KEYS);
     if (Array.isArray(cached)) {
       return cached;
     }
   }
 
-  const ss = getGatewaySpreadsheet();
+  const ss = getGatewaySpreadsheet_();
   const sheet = ss.getSheetByName(SHEET_NAMES.ACCESS_KEYS);
   if (!sheet) {
     throw new Error('找不到 Access_Keys 工作表，請先執行 initializeGateway()。');
@@ -1578,7 +1644,7 @@ function loadKeyIndex_(forceRefresh) {
     }
   }
 
-  cachePutJson(CACHE_KEYS.KEYS, records, CACHE_LIMITS.KEYS_TTL_SEC);
+  cachePutJson_(CACHE_KEYS.KEYS, records, CACHE_LIMITS.KEYS_TTL_SEC);
   return records;
 }
 
@@ -1591,19 +1657,19 @@ function loadKeyIndex_(forceRefresh) {
  * @param {string} [actorKeyName='OWNER_SETUP'] 建立者名稱
  * @returns {{ok: boolean, status: number, key?: Object, error?: string}} 建立結果（含唯一一次明文 raw_key）
  */
-function createAccessKey(keyName, role, expiresAtIso, actorKeyName) {
+function createAccessKey_(keyName, role, expiresAtIso, actorKeyName) {
   const cleanName = typeof keyName === 'string' ? keyName.trim() : '';
   const cleanRole = typeof role === 'string' ? role.trim().toLowerCase() : '';
 
   if (!cleanName || cleanName.length > 64) {
-    return buildApiEnvelope(false, 400, {
+    return buildApiEnvelope_(false, 400, {
       error: 'INVALID_KEY_NAME',
       message: 'key_name 必須為 1~64 字元的非空字串。',
     });
   }
 
   if (!ROLE_PREFIX_MAP[cleanRole]) {
-    return buildApiEnvelope(false, 400, {
+    return buildApiEnvelope_(false, 400, {
       error: 'INVALID_ROLE',
       message: 'role 必須為 readonly、contributor 或 owner。',
     });
@@ -1613,7 +1679,7 @@ function createAccessKey(keyName, role, expiresAtIso, actorKeyName) {
   if (expiresAtIso && String(expiresAtIso).trim().length > 0) {
     const parsedDate = new Date(expiresAtIso);
     if (isNaN(parsedDate.getTime())) {
-      return buildApiEnvelope(false, 400, {
+      return buildApiEnvelope_(false, 400, {
         error: 'INVALID_EXPIRES_AT',
         message: 'expires_at 必須為合法的 ISO-8601 時間格式。',
       });
@@ -1622,20 +1688,20 @@ function createAccessKey(keyName, role, expiresAtIso, actorKeyName) {
   }
 
   const rawKey = 'vcg_' + ROLE_PREFIX_MAP[cleanRole] + '_' + generateHighEntropyTokenHex_();
-  const keyHash = computeKeyHmac(rawKey);
+  const keyHash = computeKeyHmac_(rawKey);
   const keyPrefix = rawKey.slice(0, 11); // 例：vcg_ro_a1b2
   const nowIso = new Date().toISOString();
   const actor = actorKeyName || 'OWNER_SETUP';
 
-  const lockOutcome = withScriptLock(function () {
-    const ss = getGatewaySpreadsheet();
+  const lockOutcome = withScriptLock_(function () {
+    const ss = getGatewaySpreadsheet_();
     const sheet = ss.getSheetByName(SHEET_NAMES.ACCESS_KEYS);
     if (!sheet) {
       throw new Error('找不到 Access_Keys 工作表，請先執行 initializeGateway()。');
     }
 
     const row = [
-      sanitizeSheetText(cleanName),
+      sanitizeSheetText_(cleanName),
       keyHash,
       keyPrefix,
       cleanRole,
@@ -1647,9 +1713,9 @@ function createAccessKey(keyName, role, expiresAtIso, actorKeyName) {
     if (typeof SpreadsheetApp.flush === 'function') {
       SpreadsheetApp.flush();
     }
-    cacheRemove(CACHE_KEYS.KEYS);
+    cacheRemove_(CACHE_KEYS.KEYS);
 
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: actor,
       action_type: AUDIT_ACTIONS.KEY_CREATED,
       after_snapshot: {
@@ -1673,13 +1739,13 @@ function createAccessKey(keyName, role, expiresAtIso, actorKeyName) {
   });
 
   if (!lockOutcome.acquired) {
-    return buildApiEnvelope(false, 503, {
+    return buildApiEnvelope_(false, 503, {
       error: 'LOCK_TIMEOUT',
       message: '系統忙碌中，請稍後再試。',
     });
   }
 
-  return buildApiEnvelope(true, 200, { key: lockOutcome.result });
+  return buildApiEnvelope_(true, 200, { key: lockOutcome.result });
 }
 
 /**
@@ -1689,18 +1755,18 @@ function createAccessKey(keyName, role, expiresAtIso, actorKeyName) {
  * @param {string} [actorKeyName='OWNER'] 執行撤銷之操作者
  * @returns {{ok: boolean, status: number, revoked_count?: number, error?: string}} 撤銷結果
  */
-function revokeAccessKey(keyNameOrPrefix, actorKeyName) {
+function revokeAccessKey_(keyNameOrPrefix, actorKeyName) {
   const target = typeof keyNameOrPrefix === 'string' ? keyNameOrPrefix.trim() : '';
   if (!target) {
-    return buildApiEnvelope(false, 400, {
+    return buildApiEnvelope_(false, 400, {
       error: 'INVALID_TARGET',
       message: '請提供欲撤銷的 key_name 或 key_prefix。',
     });
   }
 
   const actor = actorKeyName || 'OWNER';
-  const lockOutcome = withScriptLock(function () {
-    const ss = getGatewaySpreadsheet();
+  const lockOutcome = withScriptLock_(function () {
+    const ss = getGatewaySpreadsheet_();
     const sheet = ss.getSheetByName(SHEET_NAMES.ACCESS_KEYS);
     const lastRow = sheet.getLastRow();
     let revokedCount = 0;
@@ -1722,9 +1788,9 @@ function revokeAccessKey(keyNameOrPrefix, actorKeyName) {
     if (revokedCount > 0 && typeof SpreadsheetApp.flush === 'function') {
       SpreadsheetApp.flush();
     }
-    cacheRemove(CACHE_KEYS.KEYS);
+    cacheRemove_(CACHE_KEYS.KEYS);
 
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: actor,
       action_type: AUDIT_ACTIONS.KEY_REVOKED,
       after_snapshot: { target: target, revoked_count: revokedCount },
@@ -1736,20 +1802,20 @@ function revokeAccessKey(keyNameOrPrefix, actorKeyName) {
   });
 
   if (!lockOutcome.acquired) {
-    return buildApiEnvelope(false, 503, {
+    return buildApiEnvelope_(false, 503, {
       error: 'LOCK_TIMEOUT',
       message: '系統忙碌中，請稍後再試。',
     });
   }
 
   if (lockOutcome.result === 0) {
-    return buildApiEnvelope(false, 404, {
+    return buildApiEnvelope_(false, 404, {
       error: 'KEY_NOT_FOUND',
       message: '找不到符合條件的啟用中金鑰。',
     });
   }
 
-  return buildApiEnvelope(true, 200, { revoked_count: lockOutcome.result });
+  return buildApiEnvelope_(true, 200, { revoked_count: lockOutcome.result });
 }
 
 /**
@@ -1760,20 +1826,20 @@ function revokeAccessKey(keyNameOrPrefix, actorKeyName) {
  * @param {string} [sourceChannel='API'] 來源通道（ICS / API / WEB）
  * @returns {{ok: boolean, status: number, key_name?: string, role?: string, key_prefix?: string, error?: string, message?: string}} 驗證結果信封
  */
-function verifyAccessKey(rawKey, requiredRole, sourceChannel) {
+function verifyAccessKey_(rawKey, requiredRole, sourceChannel) {
   const channel = sourceChannel || 'API';
   const minRole = requiredRole || ROLES.READONLY;
   const minRank = ROLE_RANK[minRole] || ROLE_RANK[ROLES.OWNER];
 
   const rateState = checkAuthRateLimit_(channel);
   if (rateState.blocked) {
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: channel,
       action_type: AUDIT_ACTIONS.AUTH_FAILED,
       result_status: AUDIT_STATUS.BLOCKED,
       remark: '認證失敗次數過多，已觸發每分鐘速率限制',
     });
-    return buildApiEnvelope(false, 429, {
+    return buildApiEnvelope_(false, 429, {
       error: 'RATE_LIMITED',
       message: '驗證失敗次數過多，請稍後再試。',
     });
@@ -1781,38 +1847,38 @@ function verifyAccessKey(rawKey, requiredRole, sourceChannel) {
 
   if (typeof rawKey !== 'string' || rawKey.trim().length < 20) {
     incrementAuthFailCount_(rateState.cacheKey, rateState.count);
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: channel,
       action_type: AUDIT_ACTIONS.AUTH_FAILED,
       result_status: AUDIT_STATUS.BLOCKED,
       remark: '缺少金鑰或格式不符',
     });
-    return buildApiEnvelope(false, 401, {
+    return buildApiEnvelope_(false, 401, {
       error: 'UNAUTHORIZED',
       message: '金鑰無效。',
     });
   }
 
-  const computedHash = computeKeyHmac(rawKey.trim());
+  const computedHash = computeKeyHmac_(rawKey.trim());
   const keyIndex = loadKeyIndex_(false);
 
   // 全掃描固定時間比對，不因提早命中而中斷
   let matched = null;
   for (let i = 0; i < keyIndex.length; i++) {
-    if (constantTimeEqual(computedHash, keyIndex[i].key_hash)) {
+    if (constantTimeEqual_(computedHash, keyIndex[i].key_hash)) {
       matched = keyIndex[i];
     }
   }
 
   if (!matched) {
     incrementAuthFailCount_(rateState.cacheKey, rateState.count);
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: channel,
       action_type: AUDIT_ACTIONS.AUTH_FAILED,
       result_status: AUDIT_STATUS.BLOCKED,
       remark: '金鑰比對失敗',
     });
-    return buildApiEnvelope(false, 401, {
+    return buildApiEnvelope_(false, 401, {
       error: 'UNAUTHORIZED',
       message: '金鑰無效。',
     });
@@ -1820,13 +1886,13 @@ function verifyAccessKey(rawKey, requiredRole, sourceChannel) {
 
   if (!matched.is_active) {
     incrementAuthFailCount_(rateState.cacheKey, rateState.count);
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: matched.key_name || channel,
       action_type: AUDIT_ACTIONS.AUTH_FAILED,
       result_status: AUDIT_STATUS.BLOCKED,
       remark: '金鑰已被撤銷（prefix: ' + matched.key_prefix + '）',
     });
-    return buildApiEnvelope(false, 401, {
+    return buildApiEnvelope_(false, 401, {
       error: 'KEY_REVOKED',
       message: '此金鑰已停用。',
     });
@@ -1836,13 +1902,13 @@ function verifyAccessKey(rawKey, requiredRole, sourceChannel) {
     const expTime = new Date(matched.expires_at).getTime();
     if (!isNaN(expTime) && Date.now() > expTime) {
       incrementAuthFailCount_(rateState.cacheKey, rateState.count);
-      writeAuditLog({
+      writeAuditLog_({
         actor_key_name: matched.key_name || channel,
         action_type: AUDIT_ACTIONS.AUTH_FAILED,
         result_status: AUDIT_STATUS.BLOCKED,
         remark: '金鑰已過期（prefix: ' + matched.key_prefix + '）',
       });
-      return buildApiEnvelope(false, 401, {
+      return buildApiEnvelope_(false, 401, {
         error: 'KEY_EXPIRED',
         message: '此金鑰已過期。',
       });
@@ -1851,20 +1917,20 @@ function verifyAccessKey(rawKey, requiredRole, sourceChannel) {
 
   const actualRank = ROLE_RANK[matched.role] || 0;
   if (actualRank < minRank) {
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: matched.key_name || channel,
       action_type: AUDIT_ACTIONS.AUTH_FAILED,
       result_status: AUDIT_STATUS.BLOCKED,
       remark:
         '權限不足（實際: ' + matched.role + '，需要: ' + minRole + '）',
     });
-    return buildApiEnvelope(false, 403, {
+    return buildApiEnvelope_(false, 403, {
       error: 'FORBIDDEN',
       message: '權限不足，無法執行此操作。',
     });
   }
 
-  return buildApiEnvelope(true, 200, {
+  return buildApiEnvelope_(true, 200, {
     key_name: matched.key_name,
     role: matched.role,
     key_prefix: matched.key_prefix,
@@ -1938,7 +2004,7 @@ function parseIcsDateValue_(rawVal) {
  * @param {string} sourceLabel 來源標籤
  * @returns {Array<Object>} 標準化唯讀事件陣列
  */
-function parseExternalIcsEvents(icsText, windowStart, windowEnd, sourceLabel) {
+function parseExternalIcsEvents_(icsText, windowStart, windowEnd, sourceLabel) {
   if (typeof icsText !== 'string' || icsText.indexOf('BEGIN:VEVENT') === -1) {
     return [];
   }
@@ -2040,16 +2106,16 @@ function parseExternalIcsEvents(icsText, windowStart, windowEnd, sourceLabel) {
  * @param {boolean} [forceRefresh=false] 是否忽略快取重抓
  * @returns {{events: Array<Object>, window_start: string, window_end: string, errors: Array<string>}} 聚合結果
  */
-function fetchReadOnlySourceEvents(forceRefresh) {
-  const config = getSystemConfig(false);
+function fetchReadOnlySourceEvents_(forceRefresh) {
+  const config = getSystemConfig_(false);
   const nowMs = Date.now();
-  const pastMs = resolveEffectiveDays(config.read_past_days) * 24 * 60 * 60 * 1000;
-  const futureMs = resolveEffectiveDays(config.read_future_days) * 24 * 60 * 60 * 1000;
+  const pastMs = resolveEffectiveDays_(config.read_past_days) * 24 * 60 * 60 * 1000;
+  const futureMs = resolveEffectiveDays_(config.read_future_days) * 24 * 60 * 60 * 1000;
   const windowStart = new Date(nowMs - pastMs);
   const windowEnd = new Date(nowMs + futureMs);
 
   if (!forceRefresh) {
-    const cached = cacheGetJson(CACHE_KEYS.CAL_SOURCE);
+    const cached = cacheGetJson_(CACHE_KEYS.CAL_SOURCE);
     if (cached && Array.isArray(cached.events)) {
       return cached;
     }
@@ -2156,7 +2222,7 @@ function fetchReadOnlySourceEvents(forceRefresh) {
         errors.push('外部 ICS 抓取失敗 (HTTP ' + resp.getResponseCode() + ')');
         continue;
       }
-      const parsed = parseExternalIcsEvents(
+      const parsed = parseExternalIcsEvents_(
         resp.getContentText('UTF-8'),
         windowStart,
         windowEnd,
@@ -2178,7 +2244,7 @@ function fetchReadOnlySourceEvents(forceRefresh) {
     errors: errors,
   };
 
-  cachePutJson(CACHE_KEYS.CAL_SOURCE, payload, CACHE_LIMITS.CAL_SOURCE_TTL_SEC);
+  cachePutJson_(CACHE_KEYS.CAL_SOURCE, payload, CACHE_LIMITS.CAL_SOURCE_TTL_SEC);
   return payload;
 }
 
@@ -2241,14 +2307,14 @@ function findMirrorEventSafe_(cal, mirrorEventId) {
  * @param {Object} config 系統設定
  * @returns {{skipped?: boolean, ok: boolean, mirror_event_id?: string, error?: string}}
  */
-function mirrorCreateToCalendar(virtualEvent, config) {
+function mirrorCreateToCalendar_(virtualEvent, config) {
   try {
     const target = getMirrorTargetCalendar_(config);
     if (!target.cal) {
       if (target.reason === 'DISABLED') {
         return { ok: true, skipped: true, mirror_event_id: '' };
       }
-      writeAuditLog({
+      writeAuditLog_({
         actor_key_name: 'MIRROR_Z',
         action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
         target_event_id: virtualEvent.event_id,
@@ -2273,7 +2339,7 @@ function mirrorCreateToCalendar(virtualEvent, config) {
       mirror_event_id: created && created.getId ? created.getId() : '',
     };
   } catch (err) {
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: 'MIRROR_Z',
       action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
       target_event_id: virtualEvent.event_id,
@@ -2295,14 +2361,14 @@ function mirrorCreateToCalendar(virtualEvent, config) {
  * @param {Object} config 系統設定
  * @returns {{skipped?: boolean, ok: boolean, mirror_event_id?: string, error?: string}}
  */
-function mirrorRescheduleOnCalendar(oldEvent, newEvent, mode, config) {
+function mirrorRescheduleOnCalendar_(oldEvent, newEvent, mode, config) {
   try {
     const target = getMirrorTargetCalendar_(config);
     if (!target.cal) {
       if (target.reason === 'DISABLED') {
         return { ok: true, skipped: true, mirror_event_id: '' };
       }
-      writeAuditLog({
+      writeAuditLog_({
         actor_key_name: 'MIRROR_Z',
         action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
         target_event_id: newEvent.event_id,
@@ -2315,7 +2381,7 @@ function mirrorRescheduleOnCalendar(oldEvent, newEvent, mode, config) {
     const cal = target.cal;
     const existing = findMirrorEventSafe_(cal, oldEvent.mirror_event_id);
     if (existing && typeof existing.isRecurringEvent === 'function' && existing.isRecurringEvent()) {
-      writeAuditLog({
+      writeAuditLog_({
         actor_key_name: 'MIRROR_Z',
         action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
         target_event_id: newEvent.event_id,
@@ -2404,7 +2470,7 @@ function mirrorRescheduleOnCalendar(oldEvent, newEvent, mode, config) {
       mirror_event_id: createdNew && createdNew.getId ? createdNew.getId() : '',
     };
   } catch (err) {
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: 'MIRROR_Z',
       action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
       target_event_id: newEvent.event_id,
@@ -2422,14 +2488,14 @@ function mirrorRescheduleOnCalendar(oldEvent, newEvent, mode, config) {
  * @param {Object} config 系統設定
  * @returns {{skipped?: boolean, ok: boolean, deleted?: boolean, error?: string}}
  */
-function mirrorDeleteOnCalendar(targetEvent, config) {
+function mirrorDeleteOnCalendar_(targetEvent, config) {
   try {
     const target = getMirrorTargetCalendar_(config);
     if (!target.cal) {
       if (target.reason === 'DISABLED') {
         return { ok: true, skipped: true, deleted: false };
       }
-      writeAuditLog({
+      writeAuditLog_({
         actor_key_name: 'MIRROR_Z',
         action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
         target_event_id: targetEvent.event_id,
@@ -2442,7 +2508,7 @@ function mirrorDeleteOnCalendar(targetEvent, config) {
     const existing = findMirrorEventSafe_(target.cal, targetEvent.mirror_event_id);
     if (existing) {
       if (typeof existing.isRecurringEvent === 'function' && existing.isRecurringEvent()) {
-        writeAuditLog({
+        writeAuditLog_({
           actor_key_name: 'MIRROR_Z',
           action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
           target_event_id: targetEvent.event_id,
@@ -2456,7 +2522,7 @@ function mirrorDeleteOnCalendar(targetEvent, config) {
     }
     return { ok: true, deleted: false };
   } catch (err) {
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: 'MIRROR_Z',
       action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
       target_event_id: targetEvent.event_id,
@@ -2475,22 +2541,22 @@ function mirrorDeleteOnCalendar(targetEvent, config) {
  * @param {boolean} [forceSync=false] 是否略過 15 秒節流快取強制同步
  * @returns {{ok: boolean, skipped?: boolean, throttled?: boolean, created?: number, updated?: number, deleted?: number, error?: string}}
  */
-function syncMirrorChangesFromCalendar(config, forceSync) {
+function syncMirrorChangesFromCalendar_(config, forceSync) {
   try {
-    const cfg = config || getSystemConfig(false);
+    const cfg = config || getSystemConfig_(false);
     const mirrorId =
       cfg && typeof cfg.mirror_calendar_id === 'string' ? cfg.mirror_calendar_id.trim() : '';
     if (!mirrorId) {
       return { ok: true, skipped: true, created: 0, updated: 0, deleted: 0 };
     }
 
-    if (!forceSync && cacheGetJson(CACHE_KEYS.MIRROR_SYNC)) {
+    if (!forceSync && cacheGetJson_(CACHE_KEYS.MIRROR_SYNC)) {
       return { ok: true, throttled: true, created: 0, updated: 0, deleted: 0 };
     }
 
     const target = getMirrorTargetCalendar_(cfg);
     if (!target.cal) {
-      writeAuditLog({
+      writeAuditLog_({
         actor_key_name: 'Z_CALENDAR_SYNC',
         action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
         result_status: AUDIT_STATUS.ERROR,
@@ -2503,13 +2569,13 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
     const nowMs = Date.now();
     const pastDays = Math.max(
       1,
-      resolveEffectiveDays(cfg.read_past_days),
-      resolveEffectiveDays(cfg.write_past_days)
+      resolveEffectiveDays_(cfg.read_past_days),
+      resolveEffectiveDays_(cfg.write_past_days)
     );
     const futureDays = Math.max(
       14,
-      resolveEffectiveDays(cfg.read_future_days),
-      resolveEffectiveDays(cfg.write_future_days)
+      resolveEffectiveDays_(cfg.read_future_days),
+      resolveEffectiveDays_(cfg.write_future_days)
     );
     const syncStart = new Date(nowMs - pastDays * 24 * 60 * 60 * 1000);
     const syncEnd = new Date(nowMs + futureDays * 24 * 60 * 60 * 1000);
@@ -2523,7 +2589,7 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
       }
     }
 
-    const ss = getGatewaySpreadsheet();
+    const ss = getGatewaySpreadsheet_();
     const vSheet = ss.getSheetByName(SHEET_NAMES.VIRTUAL_EVENTS);
     if (!vSheet) {
       throw new Error('找不到 Virtual_Events 工作表');
@@ -2627,11 +2693,11 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
     }
 
     if (updates.length === 0 && deletes.length === 0 && creates.length === 0) {
-      cachePutJson(CACHE_KEYS.MIRROR_SYNC, { ts: Date.now() }, CACHE_LIMITS.MIRROR_SYNC_TTL_SEC);
+      cachePutJson_(CACHE_KEYS.MIRROR_SYNC, { ts: Date.now() }, CACHE_LIMITS.MIRROR_SYNC_TTL_SEC);
       return { ok: true, created: 0, updated: 0, deleted: 0 };
     }
 
-    const lockOutcome = withScriptLock(function () {
+    const lockOutcome = withScriptLock_(function () {
       const lockedLastRow = vSheet.getLastRow();
       const lockedRows =
         lockedLastRow > 1 ? vSheet.getRange(2, 1, lockedLastRow - 1, colCount).getValues() : [];
@@ -2659,18 +2725,18 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
         if (!current || current.status !== EVENT_STATUS.ACTIVE) continue;
 
         const nextEv = Object.assign({}, current, {
-          title: sanitizeSheetText(u.title),
+          title: sanitizeSheetText_(u.title),
           start_iso: u.start_iso,
           end_iso: u.end_iso,
-          location: sanitizeSheetText(u.location || ''),
-          description: sanitizeSheetText(u.description || ''),
+          location: sanitizeSheetText_(u.location || ''),
+          description: sanitizeSheetText_(u.description || ''),
           is_all_day: Boolean(u.is_all_day),
           updated_at: nowIso,
         });
         vSheet.getRange(current._rowIndex, 1, 1, colCount).setValues([virtualEventToRow_(nextEv)]);
         updatedCount += 1;
 
-        writeAuditLog({
+        writeAuditLog_({
           actor_key_name: 'Z_CALENDAR_SYNC',
           action_type: AUDIT_ACTIONS.MIRROR_PULL_UPDATE,
           target_event_id: current.event_id,
@@ -2701,7 +2767,7 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
         vSheet.getRange(current._rowIndex, 1, 1, colCount).setValues([virtualEventToRow_(nextEv)]);
         deletedCount += 1;
 
-        writeAuditLog({
+        writeAuditLog_({
           actor_key_name: 'Z_CALENDAR_SYNC',
           action_type: AUDIT_ACTIONS.MIRROR_PULL_DELETE,
           target_event_id: current.event_id,
@@ -2722,7 +2788,7 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
           event_id: generateVirtualEventId_(),
           parent_event_id: '',
           status: EVENT_STATUS.ACTIVE,
-          title: sanitizeSheetText(c.title),
+          title: sanitizeSheetText_(c.title),
           start_iso: c.start_iso,
           end_iso: c.end_iso,
           color: EVENT_DEFAULTS.DEFAULT_COLOR,
@@ -2731,14 +2797,14 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
           created_at: nowIso,
           updated_at: nowIso,
           mirror_event_id: c.mirror_event_id,
-          location: sanitizeSheetText(c.location || ''),
-          description: sanitizeSheetText(c.description || ''),
+          location: sanitizeSheetText_(c.location || ''),
+          description: sanitizeSheetText_(c.description || ''),
           is_all_day: Boolean(c.is_all_day),
         };
         newRows.push(virtualEventToRow_(newEv));
         createdCount += 1;
 
-        writeAuditLog({
+        writeAuditLog_({
           actor_key_name: 'Z_CALENDAR_SYNC',
           action_type: AUDIT_ACTIONS.MIRROR_PULL_CREATE,
           target_event_id: newEv.event_id,
@@ -2753,8 +2819,8 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
         vSheet.getRange(appendRowStart, 1, newRows.length, colCount).setValues(newRows);
       }
 
-      cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
-      cachePutJson(CACHE_KEYS.MIRROR_SYNC, { ts: Date.now() }, CACHE_LIMITS.MIRROR_SYNC_TTL_SEC);
+      cacheRemove_(CACHE_KEYS.EVENTS_ACTIVE);
+      cachePutJson_(CACHE_KEYS.MIRROR_SYNC, { ts: Date.now() }, CACHE_LIMITS.MIRROR_SYNC_TTL_SEC);
 
       return { created: createdCount, updated: updatedCount, deleted: deletedCount };
     });
@@ -2764,7 +2830,7 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
     }
     return Object.assign({ ok: true }, lockOutcome.result);
   } catch (err) {
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: 'Z_CALENDAR_SYNC',
       action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
       result_status: AUDIT_STATUS.ERROR,
@@ -2846,17 +2912,17 @@ function virtualEventToRow_(ev) {
     ev.event_id,
     ev.parent_event_id || '',
     ev.status,
-    sanitizeSheetText(ev.title),
+    sanitizeSheetText_(ev.title),
     ev.start_iso,
     ev.end_iso,
     ev.color || EVENT_DEFAULTS.DEFAULT_COLOR,
     Boolean(ev.notify_enabled),
-    sanitizeSheetText(ev.created_by_key || ''),
+    sanitizeSheetText_(ev.created_by_key || ''),
     ev.created_at,
     ev.updated_at,
     ev.mirror_event_id || '',
-    sanitizeSheetText(ev.location || ''),
-    sanitizeSheetText(ev.description || ''),
+    sanitizeSheetText_(ev.location || ''),
+    sanitizeSheetText_(ev.description || ''),
     Boolean(ev.is_all_day),
   ];
 }
@@ -2895,7 +2961,7 @@ function toPublicVirtualEvent_(ev) {
  * @returns {{sheet: GoogleAppsScript.Spreadsheet.Sheet, events: Array<Object>}}
  */
 function readAllVirtualEventsFromSheet_() {
-  const ss = getGatewaySpreadsheet();
+  const ss = getGatewaySpreadsheet_();
   const sheet = ss.getSheetByName(SHEET_NAMES.VIRTUAL_EVENTS);
   if (!sheet) {
     throw new Error('找不到 Virtual_Events 工作表，請先執行 initializeGateway()。');
@@ -2923,18 +2989,18 @@ function readAllVirtualEventsFromSheet_() {
  * @param {boolean} [forceRefresh=false] 是否強制忽略快取重讀 Sheet
  * @returns {Array<Object>} 公開虛擬事件陣列
  */
-function listActiveVirtualEvents(forceRefresh) {
+function listActiveVirtualEvents_(forceRefresh) {
   if (!forceRefresh) {
-    const cached = cacheGetJson(CACHE_KEYS.EVENTS_ACTIVE);
+    const cached = cacheGetJson_(CACHE_KEYS.EVENTS_ACTIVE);
     if (Array.isArray(cached)) {
       return cached;
     }
   }
 
-  const config = getSystemConfig(false);
+  const config = getSystemConfig_(false);
   const nowMs = Date.now();
-  const pastMs = resolveEffectiveDays(config.read_past_days) * 24 * 60 * 60 * 1000;
-  const futureMs = resolveEffectiveDays(config.read_future_days) * 24 * 60 * 60 * 1000;
+  const pastMs = resolveEffectiveDays_(config.read_past_days) * 24 * 60 * 60 * 1000;
+  const futureMs = resolveEffectiveDays_(config.read_future_days) * 24 * 60 * 60 * 1000;
   const windowEndMs = nowMs + futureMs;
   // 近期作廢事件至少保留過去 24 小時（或依 read_past_days 延伸），方便 Web UI 與 .ics 顯示 [已取消] 標記
   const minVisibleMs = nowMs - Math.max(24 * 60 * 60 * 1000, pastMs);
@@ -2957,7 +3023,7 @@ function listActiveVirtualEvents(forceRefresh) {
     }
   }
 
-  cachePutJson(CACHE_KEYS.EVENTS_ACTIVE, visible, CACHE_LIMITS.EVENTS_TTL_SEC);
+  cachePutJson_(CACHE_KEYS.EVENTS_ACTIVE, visible, CACHE_LIMITS.EVENTS_TTL_SEC);
   return visible;
 }
 
@@ -3001,8 +3067,8 @@ function validateEventPayload_(input, config) {
   }
 
   const nowMs = Date.now();
-  const pastWriteDays = resolveEffectiveDays(config.write_past_days);
-  const futureWriteDays = resolveEffectiveDays(config.write_future_days);
+  const pastWriteDays = resolveEffectiveDays_(config.write_past_days);
+  const futureWriteDays = resolveEffectiveDays_(config.write_future_days);
   // 容許 60 秒時鐘微差避免邊界誤判
   const minAllowedMs = nowMs - pastWriteDays * 24 * 60 * 60 * 1000 - 60 * 1000;
   const maxAllowedMs = nowMs + futureWriteDays * 24 * 60 * 60 * 1000;
@@ -3058,14 +3124,14 @@ function validateEventPayload_(input, config) {
  * @param {string} actorKeyName 操作來源 Key 名稱
  * @returns {Object} 統一 JSON 回應信封
  */
-function createVirtualEvent(input, actorKeyName) {
+function createVirtualEvent_(input, actorKeyName) {
   const actor = actorKeyName || 'API';
-  const config = getSystemConfig(false);
+  const config = getSystemConfig_(false);
   const validation = validateEventPayload_(input, config);
 
   if (!validation.valid) {
     if (validation.error === 'RANGE_REJECTED') {
-      writeAuditLog({
+      writeAuditLog_({
         actor_key_name: actor,
         action_type: AUDIT_ACTIONS.RANGE_REJECTED,
         after_snapshot: {
@@ -3077,7 +3143,7 @@ function createVirtualEvent(input, actorKeyName) {
         remark: validation.message,
       });
     }
-    return buildApiEnvelope(false, 400, {
+    return buildApiEnvelope_(false, 400, {
       error: validation.error,
       message: validation.message,
     });
@@ -3085,7 +3151,7 @@ function createVirtualEvent(input, actorKeyName) {
 
   const clean = validation.sanitized;
 
-  const lockOutcome = withScriptLock(function () {
+  const lockOutcome = withScriptLock_(function () {
     const { sheet, events } = readAllVirtualEventsFromSheet_();
 
     // 情境 A：完全重複請求攔截（相同起訖時間 + 相同標題 + active）
@@ -3097,7 +3163,7 @@ function createVirtualEvent(input, actorKeyName) {
         ev.start_iso === clean.start_iso &&
         ev.end_iso === clean.end_iso
       ) {
-        writeAuditLog({
+        writeAuditLog_({
           actor_key_name: actor,
           action_type: AUDIT_ACTIONS.DEDUP_BLOCKED,
           target_event_id: ev.event_id,
@@ -3133,8 +3199,8 @@ function createVirtualEvent(input, actorKeyName) {
     };
 
     const mirrorRes =
-      typeof mirrorCreateToCalendar === 'function'
-        ? mirrorCreateToCalendar(newEvent, config)
+      typeof mirrorCreateToCalendar_ === 'function'
+        ? mirrorCreateToCalendar_(newEvent, config)
         : { skipped: true, mirror_event_id: '' };
     if (mirrorRes && mirrorRes.mirror_event_id) {
       newEvent.mirror_event_id = mirrorRes.mirror_event_id;
@@ -3148,10 +3214,10 @@ function createVirtualEvent(input, actorKeyName) {
       SpreadsheetApp.flush();
     }
 
-    cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
+    cacheRemove_(CACHE_KEYS.EVENTS_ACTIVE);
 
     const publicEvent = toPublicVirtualEvent_(newEvent);
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: actor,
       action_type: AUDIT_ACTIONS.CREATE,
       target_event_id: newEvent.event_id,
@@ -3167,19 +3233,19 @@ function createVirtualEvent(input, actorKeyName) {
   });
 
   if (!lockOutcome.acquired) {
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: actor,
       action_type: AUDIT_ACTIONS.LOCK_TIMEOUT,
       result_status: AUDIT_STATUS.ERROR,
       remark: 'createVirtualEvent 取得鎖定逾時',
     });
-    return buildApiEnvelope(false, 503, {
+    return buildApiEnvelope_(false, 503, {
       error: 'LOCK_TIMEOUT',
       message: '系統忙碌中，請稍後再試。',
     });
   }
 
-  return buildApiEnvelope(true, 200, {
+  return buildApiEnvelope_(true, 200, {
     deduped: lockOutcome.result.deduped,
     event: lockOutcome.result.event,
   });
@@ -3192,12 +3258,12 @@ function createVirtualEvent(input, actorKeyName) {
  * @param {string} actorKeyName 操作來源 Key 名稱
  * @returns {Object} 統一 JSON 回應信封
  */
-function rescheduleVirtualEvent(input, actorKeyName) {
+function rescheduleVirtualEvent_(input, actorKeyName) {
   const actor = actorKeyName || 'API';
   const targetId = input && typeof input.event_id === 'string' ? input.event_id.trim() : '';
 
   if (!targetId) {
-    return buildApiEnvelope(false, 400, {
+    return buildApiEnvelope_(false, 400, {
       error: 'MISSING_EVENT_ID',
       message: '調整行程必須提供既有之 event_id。',
     });
@@ -3205,15 +3271,15 @@ function rescheduleVirtualEvent(input, actorKeyName) {
 
   // 禁止嘗試修改原始唯讀日曆事件
   if (targetId.indexOf('src_') === 0 || targetId.indexOf('ext_') === 0) {
-    return buildApiEnvelope(false, 403, {
+    return buildApiEnvelope_(false, 403, {
       error: 'READONLY_SOURCE_EVENT',
       message: '原始日曆行程為唯讀資料源，禁止修改或刪除。',
     });
   }
 
-  const config = getSystemConfig(false);
+  const config = getSystemConfig_(false);
 
-  const lockOutcome = withScriptLock(function () {
+  const lockOutcome = withScriptLock_(function () {
     const { sheet, events } = readAllVirtualEventsFromSheet_();
     let oldEvent = null;
 
@@ -3226,7 +3292,7 @@ function rescheduleVirtualEvent(input, actorKeyName) {
 
     if (!oldEvent) {
       return {
-        errorEnvelope: buildApiEnvelope(false, 404, {
+        errorEnvelope: buildApiEnvelope_(false, 404, {
           error: 'EVENT_NOT_FOUND',
           message: '找不到指定的虛擬行程：' + targetId,
         }),
@@ -3235,7 +3301,7 @@ function rescheduleVirtualEvent(input, actorKeyName) {
 
     if (oldEvent.status !== EVENT_STATUS.ACTIVE) {
       return {
-        errorEnvelope: buildApiEnvelope(false, 409, {
+        errorEnvelope: buildApiEnvelope_(false, 409, {
           error: 'EVENT_NOT_ACTIVE',
           message: '此行程已作廢或刪除，無法再次調整（請改調整最新版本）。',
         }),
@@ -3259,7 +3325,7 @@ function rescheduleVirtualEvent(input, actorKeyName) {
     const validation = validateEventPayload_(mergedInput, config);
     if (!validation.valid) {
       if (validation.error === 'RANGE_REJECTED') {
-        writeAuditLog({
+        writeAuditLog_({
           actor_key_name: actor,
           action_type: AUDIT_ACTIONS.RANGE_REJECTED,
           target_event_id: targetId,
@@ -3270,7 +3336,7 @@ function rescheduleVirtualEvent(input, actorKeyName) {
         });
       }
       return {
-        errorEnvelope: buildApiEnvelope(false, 400, {
+        errorEnvelope: buildApiEnvelope_(false, 400, {
           error: validation.error,
           message: validation.message,
         }),
@@ -3295,8 +3361,8 @@ function rescheduleVirtualEvent(input, actorKeyName) {
       });
 
       const directMirror =
-        typeof mirrorRescheduleOnCalendar === 'function'
-          ? mirrorRescheduleOnCalendar(oldEvent, directUpdated, MUTATION_MODES.DIRECT_WRITE, config)
+        typeof mirrorRescheduleOnCalendar_ === 'function'
+          ? mirrorRescheduleOnCalendar_(oldEvent, directUpdated, MUTATION_MODES.DIRECT_WRITE, config)
           : { skipped: true };
       if (directMirror && directMirror.mirror_event_id) {
         directUpdated.mirror_event_id = directMirror.mirror_event_id;
@@ -3307,10 +3373,10 @@ function rescheduleVirtualEvent(input, actorKeyName) {
       if (typeof SpreadsheetApp.flush === 'function') {
         SpreadsheetApp.flush();
       }
-      cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
+      cacheRemove_(CACHE_KEYS.EVENTS_ACTIVE);
 
       const publicUpdated = toPublicVirtualEvent_(directUpdated);
-      writeAuditLog({
+      writeAuditLog_({
         actor_key_name: actor,
         action_type: AUDIT_ACTIONS.DIRECT_UPDATE,
         target_event_id: oldEvent.event_id,
@@ -3360,8 +3426,8 @@ function rescheduleVirtualEvent(input, actorKeyName) {
     };
 
     const mirrorMove =
-      typeof mirrorRescheduleOnCalendar === 'function'
-        ? mirrorRescheduleOnCalendar(oldEvent, newEvent, MUTATION_MODES.APPEND_TOMBSTONE, config)
+      typeof mirrorRescheduleOnCalendar_ === 'function'
+        ? mirrorRescheduleOnCalendar_(oldEvent, newEvent, MUTATION_MODES.APPEND_TOMBSTONE, config)
         : { skipped: true, mirror_event_id: '' };
     if (mirrorMove && mirrorMove.mirror_event_id) {
       newEvent.mirror_event_id = mirrorMove.mirror_event_id;
@@ -3376,12 +3442,12 @@ function rescheduleVirtualEvent(input, actorKeyName) {
       SpreadsheetApp.flush();
     }
 
-    cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
+    cacheRemove_(CACHE_KEYS.EVENTS_ACTIVE);
 
     const publicOld = toPublicVirtualEvent_(supersededEvent);
     const publicNew = toPublicVirtualEvent_(newEvent);
 
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: actor,
       action_type: AUDIT_ACTIONS.AUTO_RESCHEDULE,
       target_event_id: oldEvent.event_id + ' -> ' + newEvent.event_id,
@@ -3399,14 +3465,14 @@ function rescheduleVirtualEvent(input, actorKeyName) {
   });
 
   if (!lockOutcome.acquired) {
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: actor,
       action_type: AUDIT_ACTIONS.LOCK_TIMEOUT,
       target_event_id: targetId,
       result_status: AUDIT_STATUS.ERROR,
       remark: 'rescheduleVirtualEvent 取得鎖定逾時',
     });
-    return buildApiEnvelope(false, 503, {
+    return buildApiEnvelope_(false, 503, {
       error: 'LOCK_TIMEOUT',
       message: '系統忙碌中，請稍後再試。',
     });
@@ -3417,13 +3483,13 @@ function rescheduleVirtualEvent(input, actorKeyName) {
   }
 
   if (lockOutcome.result.mode === MUTATION_MODES.DIRECT_WRITE) {
-    return buildApiEnvelope(true, 200, {
+    return buildApiEnvelope_(true, 200, {
       mode: MUTATION_MODES.DIRECT_WRITE,
       event: lockOutcome.result.event,
     });
   }
 
-  return buildApiEnvelope(true, 200, {
+  return buildApiEnvelope_(true, 200, {
     mode: MUTATION_MODES.APPEND_TOMBSTONE,
     superseded_event: lockOutcome.result.superseded_event,
     event: lockOutcome.result.event,
@@ -3438,28 +3504,28 @@ function rescheduleVirtualEvent(input, actorKeyName) {
  * @param {string} [actorRole=ROLES.OWNER] 操作者角色
  * @returns {Object} 統一 JSON 回應信封
  */
-function deleteVirtualEvent(eventId, actorKeyName, actorRole) {
+function deleteVirtualEvent_(eventId, actorKeyName, actorRole) {
   const actor = actorKeyName || 'OWNER';
   const role = actorRole || ROLES.OWNER;
   const targetId = typeof eventId === 'string' ? eventId.trim() : '';
 
   if (!targetId) {
-    return buildApiEnvelope(false, 400, {
+    return buildApiEnvelope_(false, 400, {
       error: 'MISSING_EVENT_ID',
       message: '請提供欲刪除之 event_id。',
     });
   }
 
   if (targetId.indexOf('src_') === 0 || targetId.indexOf('ext_') === 0) {
-    return buildApiEnvelope(false, 403, {
+    return buildApiEnvelope_(false, 403, {
       error: 'READONLY_SOURCE_EVENT',
       message: '原始日曆行程為唯讀資料源，禁止刪除。',
     });
   }
 
-  const config = getSystemConfig(false);
+  const config = getSystemConfig_(false);
 
-  const lockOutcome = withScriptLock(function () {
+  const lockOutcome = withScriptLock_(function () {
     const { sheet, events } = readAllVirtualEventsFromSheet_();
     let target = null;
 
@@ -3482,8 +3548,8 @@ function deleteVirtualEvent(eventId, actorKeyName, actorRole) {
       updated_at: nowIso,
     });
 
-    if (typeof mirrorDeleteOnCalendar === 'function') {
-      mirrorDeleteOnCalendar(target, config);
+    if (typeof mirrorDeleteOnCalendar_ === 'function') {
+      mirrorDeleteOnCalendar_(target, config);
     }
 
     const row = virtualEventToRow_(deletedEvent);
@@ -3491,12 +3557,12 @@ function deleteVirtualEvent(eventId, actorKeyName, actorRole) {
     if (typeof SpreadsheetApp.flush === 'function') {
       SpreadsheetApp.flush();
     }
-    cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
+    cacheRemove_(CACHE_KEYS.EVENTS_ACTIVE);
 
     const isDirectByContrib =
       config.mutation_mode === MUTATION_MODES.DIRECT_WRITE && role !== ROLES.OWNER;
 
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: actor,
       action_type: isDirectByContrib
         ? AUDIT_ACTIONS.DIRECT_DELETE
@@ -3512,20 +3578,20 @@ function deleteVirtualEvent(eventId, actorKeyName, actorRole) {
   });
 
   if (!lockOutcome.acquired) {
-    return buildApiEnvelope(false, 503, {
+    return buildApiEnvelope_(false, 503, {
       error: 'LOCK_TIMEOUT',
       message: '系統忙碌中，請稍後再試。',
     });
   }
 
   if (lockOutcome.result.notFound) {
-    return buildApiEnvelope(false, 404, {
+    return buildApiEnvelope_(false, 404, {
       error: 'EVENT_NOT_FOUND',
       message: '找不到指定的虛擬行程：' + targetId,
     });
   }
 
-  return buildApiEnvelope(true, 200, {
+  return buildApiEnvelope_(true, 200, {
     deleted: true,
     event_id: targetId,
   });
@@ -3616,7 +3682,7 @@ function foldIcsLine_(line) {
  * @param {Object} [options={}] 選用參數（calName, timezone）
  * @returns {string} 完整 RFC 5545 .ics 內容（使用 CRLF 換行）
  */
-function buildIcsCalendar(events, options) {
+function buildIcsCalendar_(events, options) {
   const opts = options || {};
   const calName = opts.calName || 'Aeonics Virtual Calendar';
   const timezone = opts.timezone || DEFAULT_CONFIG.timezone;
@@ -3707,16 +3773,16 @@ function buildIcsCalendar(events, options) {
  *
  * @returns {{ok: boolean, archived_count?: number, remaining_count?: number, error?: string}}
  */
-function archiveExpiredVirtualEvents() {
-  const config = getSystemConfig(true);
+function archiveExpiredVirtualEvents_() {
+  const config = getSystemConfig_(true);
   const pastMs = Math.max(
     24 * 60 * 60 * 1000,
-    resolveEffectiveDays(config.read_past_days) * 24 * 60 * 60 * 1000
+    resolveEffectiveDays_(config.read_past_days) * 24 * 60 * 60 * 1000
   );
   const cutoffMs = Date.now() - pastMs;
 
-  const lockOutcome = withScriptLock(function () {
-    const ss = getGatewaySpreadsheet();
+  const lockOutcome = withScriptLock_(function () {
+    const ss = getGatewaySpreadsheet_();
     const vSheet = ss.getSheetByName(SHEET_NAMES.VIRTUAL_EVENTS);
     const aSheet = ss.getSheetByName(SHEET_NAMES.ARCHIVED_EVENTS);
     if (!vSheet || !aSheet) {
@@ -3762,9 +3828,9 @@ function archiveExpiredVirtualEvents() {
       vSheet.getRange(2 + toKeep.length, 1, leftoverRows, colCount).clearContent();
     }
 
-    cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
+    cacheRemove_(CACHE_KEYS.EVENTS_ACTIVE);
 
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: 'CRON',
       action_type: AUDIT_ACTIONS.DAILY_ARCHIVE,
       result_status: AUDIT_STATUS.SUCCESS,
@@ -3812,13 +3878,13 @@ function nextAuditArchiveSheetName_(ss) {
  *
  * @returns {{ok: boolean, rotated?: boolean, archive_sheet?: string, moved_count?: number, kept_count?: number, error?: string}}
  */
-function rotateAuditLogIfNeeded() {
-  const config = getSystemConfig(true);
+function rotateAuditLogIfNeeded_() {
+  const config = getSystemConfig_(true);
   const maxRows = config.audit_max_rows || DEFAULT_CONFIG.audit_max_rows;
   const keepRows = config.audit_keep_rows || DEFAULT_CONFIG.audit_keep_rows;
 
-  const lockOutcome = withScriptLock(function () {
-    const ss = getGatewaySpreadsheet();
+  const lockOutcome = withScriptLock_(function () {
+    const ss = getGatewaySpreadsheet_();
     const auditSheet = ss.getSheetByName(SHEET_NAMES.AUDIT_LOG);
     if (!auditSheet) {
       throw new Error('找不到 Audit_Log 工作表');
@@ -3852,7 +3918,7 @@ function rotateAuditLogIfNeeded() {
       auditSheet.getRange(2 + toKeep.length, 1, leftover, colCount).clearContent();
     }
 
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: 'CRON',
       action_type: AUDIT_ACTIONS.DAILY_ARCHIVE,
       result_status: AUDIT_STATUS.SUCCESS,
@@ -3885,12 +3951,12 @@ function rotateAuditLogIfNeeded() {
  */
 function runDailyMaintenance() {
   let syncRes = { ok: true, skipped: true };
-  if (typeof syncMirrorChangesFromCalendar === 'function') {
-    syncRes = syncMirrorChangesFromCalendar(getSystemConfig(true), true);
+  if (typeof syncMirrorChangesFromCalendar_ === 'function') {
+    syncRes = syncMirrorChangesFromCalendar_(getSystemConfig_(true), true);
   }
-  const eventsRes = archiveExpiredVirtualEvents();
-  const auditRes = rotateAuditLogIfNeeded();
-  cacheRemoveAll([CACHE_KEYS.EVENTS_ACTIVE, CACHE_KEYS.CAL_SOURCE]);
+  const eventsRes = archiveExpiredVirtualEvents_();
+  const auditRes = rotateAuditLogIfNeeded_();
+  cacheRemoveAll_([CACHE_KEYS.EVENTS_ACTIVE, CACHE_KEYS.CAL_SOURCE]);
   Logger.log(
     '[ArchiverService] 每日維護完成：Z雙向同步=%s，歸檔行程=%s，日誌輪替=%s',
     JSON.stringify(syncRes),
@@ -3905,7 +3971,7 @@ function runDailyMaintenance() {
  *
  * @returns {{installed: boolean, alreadyExists: boolean}}
  */
-function installDailyMaintenanceTrigger() {
+function installDailyMaintenanceTrigger_() {
   const triggers = ScriptApp.getProjectTriggers();
   for (let i = 0; i < triggers.length; i++) {
     if (triggers[i].getHandlerFunction() === 'runDailyMaintenance') {
@@ -3985,7 +4051,7 @@ function resolveWebAppExecUrl_(overrideUrl) {
  * @param {string} url 待儲存的網址
  * @returns {boolean} 是否格式合法並已儲存
  */
-function saveWebAppExecUrlIfValid(url) {
+function saveWebAppExecUrlIfValid_(url) {
   if (typeof url === 'string' && VALID_EXEC_URL_PATTERN_.test(url.trim())) {
     PropertiesService.getScriptProperties().setProperty(
       SCRIPT_PROP_KEYS.WEB_APP_URL,
@@ -4004,9 +4070,9 @@ function saveWebAppExecUrlIfValid(url) {
  * @param {Object} [config] 系統設定物件（選填）
  * @returns {string} 可一鍵複製的 Markdown 接入說明
  */
-function buildAiAgentPrompt(webAppUrl, contributorKey, config) {
+function buildAiAgentPrompt_(webAppUrl, contributorKey, config) {
   const execUrl = resolveWebAppExecUrl_(webAppUrl);
-  const cfg = config || getSystemConfig(false);
+  const cfg = config || getSystemConfig_(false);
   const tz = cfg.timezone || DEFAULT_CONFIG.timezone;
   const mode = cfg.mutation_mode || MUTATION_MODES.DIRECT_WRITE;
 
@@ -4084,7 +4150,7 @@ function buildAiAgentPrompt(webAppUrl, contributorKey, config) {
  * @returns {{init: Object, trigger: Object}} 初始化與觸發器結果
  */
 function init(spreadsheetId) {
-  return setupStep1_Init(spreadsheetId);
+  return setupStep1_Init_(spreadsheetId);
 }
 
 /**
@@ -4094,12 +4160,12 @@ function init(spreadsheetId) {
  * @param {string} [spreadsheetId] 目標 Google Sheet ID（綁定式腳本可省略）
  * @returns {{init: Object, trigger: Object}} 初始化與觸發器結果
  */
-function setupStep1_Init(spreadsheetId) {
-  const initRes = initializeGateway(spreadsheetId);
-  const triggerRes = installOnEditTrigger();
+function setupStep1_Init_(spreadsheetId) {
+  const initRes = initializeGateway_(spreadsheetId);
+  const triggerRes = installOnEditTrigger_();
   const dailyTriggerRes =
-    typeof installDailyMaintenanceTrigger === 'function'
-      ? installDailyMaintenanceTrigger()
+    typeof installDailyMaintenanceTrigger_ === 'function'
+      ? installDailyMaintenanceTrigger_()
       : { installed: false, alreadyExists: false };
 
   Logger.log('=== Aeonics 步驟 1 初始化完成 ===');
@@ -4125,7 +4191,7 @@ function setupStep1_Init(spreadsheetId) {
  *
  * @returns {Array<{name: string, id: string, is_owned: boolean}>} 日曆清單
  */
-function setupStep2_ListMyCalendars() {
+function setupStep2_ListMyCalendars_() {
   const allCals = CalendarApp.getAllCalendars();
   const list = [];
   const ids = [];
@@ -4171,16 +4237,16 @@ function setupStep3_MintInitialKeys(webAppUrl) {
   }
 
   const execUrl = resolveWebAppExecUrl_(webAppUrl);
-  const roRes = createAccessKey('Rainlendar_ICS', ROLES.READONLY, '', 'SETUP_HELPER');
-  const ctRes = createAccessKey('AI_Agent_Main', ROLES.CONTRIBUTOR, '', 'SETUP_HELPER');
-  const owRes = createAccessKey('Owner_Admin', ROLES.OWNER, '', 'SETUP_HELPER');
+  const roRes = createAccessKey_('Rainlendar_ICS', ROLES.READONLY, '', 'SETUP_HELPER');
+  const ctRes = createAccessKey_('AI_Agent_Main', ROLES.CONTRIBUTOR, '', 'SETUP_HELPER');
+  const owRes = createAccessKey_('Owner_Admin', ROLES.OWNER, '', 'SETUP_HELPER');
 
   if (!roRes.ok || !ctRes.ok || !owRes.ok) {
     throw new Error('建立起始金鑰失敗，請確認已先執行 setupStep1_Init() 初始化試算表。');
   }
 
   const icsUrl = execUrl + '?format=ics&key=' + roRes.key.raw_key;
-  const aiAgentPrompt = buildAiAgentPrompt(execUrl, ctRes.key.raw_key);
+  const aiAgentPrompt = buildAiAgentPrompt_(execUrl, ctRes.key.raw_key);
 
   // TODO(security): GAS 編輯器沒有 CLI stdout，此處僅在 Owner 手動執行初始化時透過 Logger.log 顯示唯一一次明文金鑰與 .ics 訂閱網址，絕不寫入 Audit_Log 或試算表。
   Logger.log('=== Aeonics 步驟 3：起始金鑰已建立（明文僅顯示這一次，請立刻複製保存）===');
@@ -4213,9 +4279,9 @@ function setupStep3_MintInitialKeys(webAppUrl) {
  *
  * @returns {Object} 目前狀態摘要
  */
-function setupShowSubscriptionInfo() {
+function setupShowSubscriptionInfo_() {
   const execUrl = resolveWebAppExecUrl_();
-  const config = getSystemConfig(true);
+  const config = getSystemConfig_(true);
   const keys = loadKeyIndex_(true);
 
   const activeKeys = [];
@@ -4262,9 +4328,9 @@ function setupShowSubscriptionInfo() {
  */
 function showAiPromptTemplate() {
   const execUrl = resolveWebAppExecUrl_();
-  const cfg = getSystemConfig(true);
+  const cfg = getSystemConfig_(true);
   const icsTemplate = execUrl + '?format=ics&key=<你的_readonly_金鑰>';
-  const promptTemplate = buildAiAgentPrompt(execUrl, '<貼上你的_contributor_金鑰>', cfg);
+  const promptTemplate = buildAiAgentPrompt_(execUrl, '<貼上你的_contributor_金鑰>', cfg);
 
   Logger.log('=== Aeonics .ics 訂閱網址範本 ===');
   Logger.log('%s', icsTemplate);
@@ -4355,7 +4421,7 @@ function isFirstRunSetupAllowed_() {
 function webAppDispatch(request) {
   try {
     if (!request || typeof request !== 'object' || Array.isArray(request)) {
-      return buildApiEnvelope(false, 400, {
+      return buildApiEnvelope_(false, 400, {
         error: 'INVALID_REQUEST',
         message: '請求格式錯誤。',
       });
@@ -4370,19 +4436,19 @@ function webAppDispatch(request) {
     switch (action) {
       case 'check_setup_status': {
         if (!isFirstRunSetupAllowed_()) {
-          return buildApiEnvelope(true, 200, { setup_required: false });
+          return buildApiEnvelope_(true, 200, { setup_required: false });
         }
-        return buildApiEnvelope(true, 200, {
+        return buildApiEnvelope_(true, 200, {
           setup_required: true,
           calendars: listAvailableGoogleCalendars_(),
           web_app_url: resolveWebAppExecUrl_(),
-          defaults: getSystemConfig(false),
+          defaults: getSystemConfig_(false),
         });
       }
 
       case 'complete_first_run_setup': {
         const props = PropertiesService.getScriptProperties();
-        const claimLock = withScriptLock(function () {
+        const claimLock = withScriptLock_(function () {
           if (props.getProperty(SCRIPT_PROP_KEYS.FIRST_RUN_LOCKED) || loadKeyIndex_(true).length > 0) {
             return { alreadyInitialized: true };
           }
@@ -4391,13 +4457,13 @@ function webAppDispatch(request) {
         });
 
         if (!claimLock.acquired) {
-          return buildApiEnvelope(false, 503, {
+          return buildApiEnvelope_(false, 503, {
             error: 'LOCK_TIMEOUT',
             message: '系統忙碌中，請稍後再試。',
           });
         }
         if (claimLock.result.alreadyInitialized) {
-          return buildApiEnvelope(false, 403, {
+          return buildApiEnvelope_(false, 403, {
             error: 'ALREADY_INITIALIZED',
             message: '系統已完成開通，請使用 Owner 金鑰登入管理。',
           });
@@ -4405,7 +4471,7 @@ function webAppDispatch(request) {
 
         let keysMinted = false;
         try {
-          saveWebAppExecUrlIfValid(payload.web_app_url);
+          saveWebAppExecUrlIfValid_(payload.web_app_url);
 
           const configPatch = {};
           const allowedSetupFields = [
@@ -4427,16 +4493,16 @@ function webAppDispatch(request) {
 
           let cfgRes = null;
           if (Object.keys(configPatch).length > 0) {
-            cfgRes = updateSystemConfig(configPatch, 'FIRST_RUN_WIZARD');
+            cfgRes = updateSystemConfig_(configPatch, 'FIRST_RUN_WIZARD');
             if (!cfgRes.ok) {
               props.deleteProperty(SCRIPT_PROP_KEYS.FIRST_RUN_LOCKED);
               return cfgRes;
             }
           }
 
-          const roRes = createAccessKey('Rainlendar_ICS', ROLES.READONLY, '', 'FIRST_RUN_WIZARD');
-          const ctRes = createAccessKey('AI_Agent_Main', ROLES.CONTRIBUTOR, '', 'FIRST_RUN_WIZARD');
-          const owRes = createAccessKey('Owner_Admin', ROLES.OWNER, '', 'FIRST_RUN_WIZARD');
+          const roRes = createAccessKey_('Rainlendar_ICS', ROLES.READONLY, '', 'FIRST_RUN_WIZARD');
+          const ctRes = createAccessKey_('AI_Agent_Main', ROLES.CONTRIBUTOR, '', 'FIRST_RUN_WIZARD');
+          const owRes = createAccessKey_('Owner_Admin', ROLES.OWNER, '', 'FIRST_RUN_WIZARD');
           if (!roRes.ok || !ctRes.ok || !owRes.ok) {
             throw new Error('建立起始金鑰失敗');
           }
@@ -4444,9 +4510,9 @@ function webAppDispatch(request) {
 
           const execUrl = resolveWebAppExecUrl_(payload.web_app_url);
           const icsUrl = execUrl + '?format=ics&key=' + roRes.key.raw_key;
-          const aiAgentPrompt = buildAiAgentPrompt(execUrl, ctRes.key.raw_key);
+          const aiAgentPrompt = buildAiAgentPrompt_(execUrl, ctRes.key.raw_key);
 
-          return buildApiEnvelope(true, 200, {
+          return buildApiEnvelope_(true, 200, {
             web_app_url: execUrl,
             ics_subscribe_url: icsUrl,
             ai_agent_prompt: aiAgentPrompt,
@@ -4462,74 +4528,74 @@ function webAppDispatch(request) {
       }
 
       case 'bootstrap': {
-        const auth = verifyAccessKey(rawKey, ROLES.READONLY, 'WEB');
+        const auth = verifyAccessKey_(rawKey, ROLES.READONLY, 'WEB');
         if (!auth.ok) return auth;
 
-        const view = getAggregatedCalendarView(Boolean(payload.force_refresh));
-        return buildApiEnvelope(true, 200, {
+        const view = getAggregatedCalendarView_(Boolean(payload.force_refresh));
+        return buildApiEnvelope_(true, 200, {
           role: auth.role,
           key_name: auth.key_name,
           key_prefix: auth.key_prefix,
           web_app_url: resolveWebAppExecUrl_(),
           view: view,
-          config: auth.role === ROLES.OWNER ? getSystemConfig(false) : null,
+          config: auth.role === ROLES.OWNER ? getSystemConfig_(false) : null,
         });
       }
 
       case 'list_events': {
-        const auth = verifyAccessKey(rawKey, ROLES.READONLY, 'WEB');
+        const auth = verifyAccessKey_(rawKey, ROLES.READONLY, 'WEB');
         if (!auth.ok) return auth;
-        return buildApiEnvelope(true, 200, {
-          view: getAggregatedCalendarView(Boolean(payload.force_refresh)),
+        return buildApiEnvelope_(true, 200, {
+          view: getAggregatedCalendarView_(Boolean(payload.force_refresh)),
         });
       }
 
       case 'create_event': {
-        const auth = verifyAccessKey(rawKey, ROLES.CONTRIBUTOR, 'WEB');
+        const auth = verifyAccessKey_(rawKey, ROLES.CONTRIBUTOR, 'WEB');
         if (!auth.ok) return auth;
-        return createVirtualEvent(payload, auth.key_name);
+        return createVirtualEvent_(payload, auth.key_name);
       }
 
       case 'reschedule_event': {
-        const auth = verifyAccessKey(rawKey, ROLES.CONTRIBUTOR, 'WEB');
+        const auth = verifyAccessKey_(rawKey, ROLES.CONTRIBUTOR, 'WEB');
         if (!auth.ok) return auth;
-        return rescheduleVirtualEvent(payload, auth.key_name);
+        return rescheduleVirtualEvent_(payload, auth.key_name);
       }
 
       case 'delete_event': {
-        const config = getSystemConfig(false);
+        const config = getSystemConfig_(false);
         const requiredRole =
           config.mutation_mode === MUTATION_MODES.DIRECT_WRITE
             ? ROLES.CONTRIBUTOR
             : ROLES.OWNER;
-        const auth = verifyAccessKey(rawKey, requiredRole, 'WEB');
+        const auth = verifyAccessKey_(rawKey, requiredRole, 'WEB');
         if (!auth.ok) return auth;
-        return deleteVirtualEvent(payload.event_id, auth.key_name, auth.role);
+        return deleteVirtualEvent_(payload.event_id, auth.key_name, auth.role);
       }
 
       case 'owner_get_admin_data': {
-        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'WEB');
+        const auth = verifyAccessKey_(rawKey, ROLES.OWNER, 'WEB');
         if (!auth.ok) return auth;
-        const cfg = getSystemConfig(true);
+        const cfg = getSystemConfig_(true);
         const execUrl = resolveWebAppExecUrl_();
-        return buildApiEnvelope(true, 200, {
+        return buildApiEnvelope_(true, 200, {
           config: cfg,
           calendars: listAvailableGoogleCalendars_(),
           keys: listSafeKeys_(),
           web_app_url: execUrl,
           ics_url_template: execUrl + '?format=ics&key=<貼上你的_readonly_金鑰>',
-          ai_agent_prompt_template: buildAiAgentPrompt(execUrl, '<貼上你的_contributor_金鑰>', cfg),
+          ai_agent_prompt_template: buildAiAgentPrompt_(execUrl, '<貼上你的_contributor_金鑰>', cfg),
         });
       }
 
       case 'update_config': {
-        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'WEB');
+        const auth = verifyAccessKey_(rawKey, ROLES.OWNER, 'WEB');
         if (!auth.ok) return auth;
-        const res = updateSystemConfig(payload, auth.key_name);
+        const res = updateSystemConfig_(payload, auth.key_name);
         if (res.ok && res.config) {
           const execUrl = resolveWebAppExecUrl_();
           res.ics_url_template = execUrl + '?format=ics&key=<貼上你的_readonly_金鑰>';
-          res.ai_agent_prompt_template = buildAiAgentPrompt(
+          res.ai_agent_prompt_template = buildAiAgentPrompt_(
             execUrl,
             '<貼上你的_contributor_金鑰>',
             res.config
@@ -4539,9 +4605,9 @@ function webAppDispatch(request) {
       }
 
       case 'create_key': {
-        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'WEB');
+        const auth = verifyAccessKey_(rawKey, ROLES.OWNER, 'WEB');
         if (!auth.ok) return auth;
-        const res = createAccessKey(
+        const res = createAccessKey_(
           payload.key_name,
           payload.role,
           payload.expires_at,
@@ -4552,27 +4618,27 @@ function webAppDispatch(request) {
             res.ics_subscribe_url =
               resolveWebAppExecUrl_() + '?format=ics&key=' + res.key.raw_key;
           } else if (res.key.role === ROLES.CONTRIBUTOR) {
-            res.ai_agent_prompt = buildAiAgentPrompt(null, res.key.raw_key);
+            res.ai_agent_prompt = buildAiAgentPrompt_(null, res.key.raw_key);
           }
         }
         return res;
       }
 
       case 'revoke_key': {
-        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'WEB');
+        const auth = verifyAccessKey_(rawKey, ROLES.OWNER, 'WEB');
         if (!auth.ok) return auth;
-        return revokeAccessKey(payload.target, auth.key_name);
+        return revokeAccessKey_(payload.target, auth.key_name);
       }
 
       default:
-        return buildApiEnvelope(false, 400, {
+        return buildApiEnvelope_(false, 400, {
           error: 'UNKNOWN_ACTION',
           message: '不支援的 Web UI 操作：' + (action || '(空)'),
         });
     }
   } catch (err) {
     Logger.log('[WebAppController] webAppDispatch 未預期錯誤: %s', err.message);
-    return buildApiEnvelope(false, 500, {
+    return buildApiEnvelope_(false, 500, {
       error: 'INTERNAL_ERROR',
       message: '伺服器發生錯誤，請稍後再試。',
     });
@@ -4623,15 +4689,15 @@ function icsOutput_(icsText) {
  * @param {boolean} [forceRefresh=false] 是否強制略過快取
  * @returns {{events: Array<Object>, window_days: number, timezone: string, source_errors: Array<string>}}
  */
-function getAggregatedCalendarView(forceRefresh) {
-  let config = getSystemConfig(Boolean(forceRefresh));
+function getAggregatedCalendarView_(forceRefresh) {
+  let config = getSystemConfig_(Boolean(forceRefresh));
   let pullChanged = false;
-  if (config.mirror_calendar_id && typeof syncMirrorChangesFromCalendar === 'function') {
-    const syncRes = syncMirrorChangesFromCalendar(config, Boolean(forceRefresh));
+  if (config.mirror_calendar_id && typeof syncMirrorChangesFromCalendar_ === 'function') {
+    const syncRes = syncMirrorChangesFromCalendar_(config, Boolean(forceRefresh));
     pullChanged = Boolean(syncRes && (syncRes.created || syncRes.updated || syncRes.deleted));
   }
-  const sourceRes = fetchReadOnlySourceEvents(Boolean(forceRefresh));
-  const virtualEvents = listActiveVirtualEvents(Boolean(forceRefresh) || pullChanged);
+  const sourceRes = fetchReadOnlySourceEvents_(Boolean(forceRefresh));
+  const virtualEvents = listActiveVirtualEvents_(Boolean(forceRefresh) || pullChanged);
 
   const combined = sourceRes.events.concat(virtualEvents);
   combined.sort(function (a, b) {
@@ -4666,12 +4732,12 @@ function doGet(e) {
     const rawKey = typeof params.key === 'string' ? params.key : '';
 
     if (format === 'ics') {
-      const auth = verifyAccessKey(rawKey, ROLES.READONLY, 'ICS');
+      const auth = verifyAccessKey_(rawKey, ROLES.READONLY, 'ICS');
       if (!auth.ok) {
         return jsonOutput_(auth);
       }
-      const view = getAggregatedCalendarView(false);
-      const icsContent = buildIcsCalendar(view.events, {
+      const view = getAggregatedCalendarView_(false);
+      const icsContent = buildIcsCalendar_(view.events, {
         calName: 'Aeonics Virtual Calendar',
         timezone: view.timezone,
       });
@@ -4679,13 +4745,13 @@ function doGet(e) {
     }
 
     if (format === 'json') {
-      const auth = verifyAccessKey(rawKey, ROLES.READONLY, 'API_GET');
+      const auth = verifyAccessKey_(rawKey, ROLES.READONLY, 'API_GET');
       if (!auth.ok) {
         return jsonOutput_(auth);
       }
-      const view = getAggregatedCalendarView(false);
+      const view = getAggregatedCalendarView_(false);
       return jsonOutput_(
-        buildApiEnvelope(true, 200, {
+        buildApiEnvelope_(true, 200, {
           role: auth.role,
           read_past_days: view.read_past_days,
           read_future_days: view.read_future_days,
@@ -4703,7 +4769,7 @@ function doGet(e) {
 
     if (format === 'health') {
       return jsonOutput_(
-        buildApiEnvelope(true, 200, {
+        buildApiEnvelope_(true, 200, {
           service: 'Aeonics — The Safe Calendar Sandbox & ICS Engine for AI',
           phase: 'Phase 3 (Web UI, ICS Feed & JSON API Ready)',
           endpoints: {
@@ -4725,7 +4791,7 @@ function doGet(e) {
   } catch (err) {
     Logger.log('[GatewayApi] doGet 未預期錯誤: %s', err.message);
     return jsonOutput_(
-      buildApiEnvelope(false, 500, {
+      buildApiEnvelope_(false, 500, {
         error: 'INTERNAL_ERROR',
         message: '伺服器內部錯誤，請稍後再試。',
       })
@@ -4744,7 +4810,7 @@ function doPost(e) {
   try {
     if (!e || !e.postData || !e.postData.contents) {
       return jsonOutput_(
-        buildApiEnvelope(false, 400, {
+        buildApiEnvelope_(false, 400, {
           error: 'EMPTY_BODY',
           message: 'POST 請求必須包含 JSON Body。',
         })
@@ -4756,7 +4822,7 @@ function doPost(e) {
       body = JSON.parse(e.postData.contents);
     } catch (parseErr) {
       return jsonOutput_(
-        buildApiEnvelope(false, 400, {
+        buildApiEnvelope_(false, 400, {
           error: 'INVALID_JSON',
           message: 'JSON Body 解析失敗。',
         })
@@ -4765,7 +4831,7 @@ function doPost(e) {
 
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return jsonOutput_(
-        buildApiEnvelope(false, 400, {
+        buildApiEnvelope_(false, 400, {
           error: 'INVALID_JSON',
           message: 'JSON Body 必須為物件。',
         })
@@ -4777,7 +4843,7 @@ function doPost(e) {
     const queryKey =
       e && e.parameter && typeof e.parameter.key === 'string' ? e.parameter.key.trim() : '';
     if (!rawKey && queryKey) {
-      const cfg = getSystemConfig(false);
+      const cfg = getSystemConfig_(false);
       if (cfg && cfg.allow_post_query_key === true) {
         rawKey = queryKey;
         keyFromQuery = true;
@@ -4786,7 +4852,7 @@ function doPost(e) {
 
     if (keyFromQuery && rawKey.indexOf('vcg_ow_') === 0) {
       return jsonOutput_(
-        buildApiEnvelope(false, 403, {
+        buildApiEnvelope_(false, 403, {
           error: 'OWNER_KEY_IN_QUERY_FORBIDDEN',
           message:
             '基於安全限制，owner 管理員金鑰嚴禁透過 URL Query 傳遞，請改用 JSON Body 或 Web UI。',
@@ -4799,11 +4865,11 @@ function doPost(e) {
 
     switch (action) {
       case 'list_events': {
-        const auth = verifyAccessKey(rawKey, ROLES.READONLY, 'API');
+        const auth = verifyAccessKey_(rawKey, ROLES.READONLY, 'API');
         if (!auth.ok) return jsonOutput_(auth);
-        const view = getAggregatedCalendarView(Boolean(payload.force_refresh));
+        const view = getAggregatedCalendarView_(Boolean(payload.force_refresh));
         return jsonOutput_(
-          buildApiEnvelope(true, 200, {
+          buildApiEnvelope_(true, 200, {
             role: auth.role,
             read_past_days: view.read_past_days,
             read_future_days: view.read_future_days,
@@ -4818,59 +4884,59 @@ function doPost(e) {
       }
 
       case 'create_event': {
-        const auth = verifyAccessKey(rawKey, ROLES.CONTRIBUTOR, 'API');
+        const auth = verifyAccessKey_(rawKey, ROLES.CONTRIBUTOR, 'API');
         if (!auth.ok) return jsonOutput_(auth);
-        return jsonOutput_(createVirtualEvent(payload, auth.key_name));
+        return jsonOutput_(createVirtualEvent_(payload, auth.key_name));
       }
 
       case 'reschedule_event': {
-        const auth = verifyAccessKey(rawKey, ROLES.CONTRIBUTOR, 'API');
+        const auth = verifyAccessKey_(rawKey, ROLES.CONTRIBUTOR, 'API');
         if (!auth.ok) return jsonOutput_(auth);
-        return jsonOutput_(rescheduleVirtualEvent(payload, auth.key_name));
+        return jsonOutput_(rescheduleVirtualEvent_(payload, auth.key_name));
       }
 
       case 'delete_event': {
-        const config = getSystemConfig(false);
+        const config = getSystemConfig_(false);
         const requiredRole =
           config.mutation_mode === MUTATION_MODES.DIRECT_WRITE
             ? ROLES.CONTRIBUTOR
             : ROLES.OWNER;
-        const auth = verifyAccessKey(rawKey, requiredRole, 'API');
+        const auth = verifyAccessKey_(rawKey, requiredRole, 'API');
         if (!auth.ok) return jsonOutput_(auth);
-        return jsonOutput_(deleteVirtualEvent(payload.event_id, auth.key_name, auth.role));
+        return jsonOutput_(deleteVirtualEvent_(payload.event_id, auth.key_name, auth.role));
       }
 
       case 'get_config': {
-        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'API');
+        const auth = verifyAccessKey_(rawKey, ROLES.OWNER, 'API');
         if (!auth.ok) return jsonOutput_(auth);
         return jsonOutput_(
-          buildApiEnvelope(true, 200, { config: getSystemConfig(Boolean(payload.force_refresh)) })
+          buildApiEnvelope_(true, 200, { config: getSystemConfig_(Boolean(payload.force_refresh)) })
         );
       }
 
       case 'update_config': {
-        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'API');
+        const auth = verifyAccessKey_(rawKey, ROLES.OWNER, 'API');
         if (!auth.ok) return jsonOutput_(auth);
-        return jsonOutput_(updateSystemConfig(payload, auth.key_name));
+        return jsonOutput_(updateSystemConfig_(payload, auth.key_name));
       }
 
       case 'create_key': {
-        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'API');
+        const auth = verifyAccessKey_(rawKey, ROLES.OWNER, 'API');
         if (!auth.ok) return jsonOutput_(auth);
         return jsonOutput_(
-          createAccessKey(payload.key_name, payload.role, payload.expires_at, auth.key_name)
+          createAccessKey_(payload.key_name, payload.role, payload.expires_at, auth.key_name)
         );
       }
 
       case 'revoke_key': {
-        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'API');
+        const auth = verifyAccessKey_(rawKey, ROLES.OWNER, 'API');
         if (!auth.ok) return jsonOutput_(auth);
-        return jsonOutput_(revokeAccessKey(payload.target, auth.key_name));
+        return jsonOutput_(revokeAccessKey_(payload.target, auth.key_name));
       }
 
       default:
         return jsonOutput_(
-          buildApiEnvelope(false, 400, {
+          buildApiEnvelope_(false, 400, {
             error: 'UNKNOWN_ACTION',
             message: '不支援的 action：' + (action || '(空)'),
           })
@@ -4879,7 +4945,7 @@ function doPost(e) {
   } catch (err) {
     Logger.log('[GatewayApi] doPost 未預期錯誤: %s', err.message);
     return jsonOutput_(
-      buildApiEnvelope(false, 500, {
+      buildApiEnvelope_(false, 500, {
         error: 'INTERNAL_ERROR',
         message: '伺服器內部錯誤，請稍後再試。',
       })

@@ -5,6 +5,7 @@
 
 /** @const {Object<string, string>} 工作表名稱定義 */
 const SHEET_NAMES = Object.freeze({
+  INFO: 'Info',
   VIRTUAL_EVENTS: 'Virtual_Events',
   AUDIT_LOG: 'Audit_Log',
   ACCESS_KEYS: 'Access_Keys',
@@ -227,7 +228,7 @@ const CONFIG_DESCRIPTIONS = Object.freeze({
  * @param {*} value 待寫入的儲存格值
  * @returns {*} 消毒後的值
  */
-function sanitizeSheetText(value) {
+function sanitizeSheetText_(value) {
   if (typeof value !== 'string' || value.length === 0) {
     return value;
   }
@@ -246,7 +247,7 @@ function sanitizeSheetText(value) {
  * @param {Object} [payload={}] 成功資料或錯誤細節
  * @returns {{ok: boolean, status: number, timestamp: string}} 統一信封物件
  */
-function buildApiEnvelope(ok, status, payload) {
+function buildApiEnvelope_(ok, status, payload) {
   const base = {
     ok: Boolean(ok),
     status: status,
@@ -276,7 +277,9 @@ if (typeof module !== 'undefined' && module.exports) {
     EVENT_DEFAULTS,
     CONFIG_BOUNDS,
     CONFIG_DESCRIPTIONS,
-    sanitizeSheetText,
-    buildApiEnvelope,
+    sanitizeSheetText: sanitizeSheetText_,
+    sanitizeSheetText_,
+    buildApiEnvelope: buildApiEnvelope_,
+    buildApiEnvelope_,
   };
 }

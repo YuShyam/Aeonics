@@ -54,14 +54,14 @@ function findMirrorEventSafe_(cal, mirrorEventId) {
  * @param {Object} config 系統設定
  * @returns {{skipped?: boolean, ok: boolean, mirror_event_id?: string, error?: string}}
  */
-function mirrorCreateToCalendar(virtualEvent, config) {
+function mirrorCreateToCalendar_(virtualEvent, config) {
   try {
     const target = getMirrorTargetCalendar_(config);
     if (!target.cal) {
       if (target.reason === 'DISABLED') {
         return { ok: true, skipped: true, mirror_event_id: '' };
       }
-      writeAuditLog({
+      writeAuditLog_({
         actor_key_name: 'MIRROR_Z',
         action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
         target_event_id: virtualEvent.event_id,
@@ -86,7 +86,7 @@ function mirrorCreateToCalendar(virtualEvent, config) {
       mirror_event_id: created && created.getId ? created.getId() : '',
     };
   } catch (err) {
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: 'MIRROR_Z',
       action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
       target_event_id: virtualEvent.event_id,
@@ -108,14 +108,14 @@ function mirrorCreateToCalendar(virtualEvent, config) {
  * @param {Object} config 系統設定
  * @returns {{skipped?: boolean, ok: boolean, mirror_event_id?: string, error?: string}}
  */
-function mirrorRescheduleOnCalendar(oldEvent, newEvent, mode, config) {
+function mirrorRescheduleOnCalendar_(oldEvent, newEvent, mode, config) {
   try {
     const target = getMirrorTargetCalendar_(config);
     if (!target.cal) {
       if (target.reason === 'DISABLED') {
         return { ok: true, skipped: true, mirror_event_id: '' };
       }
-      writeAuditLog({
+      writeAuditLog_({
         actor_key_name: 'MIRROR_Z',
         action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
         target_event_id: newEvent.event_id,
@@ -128,7 +128,7 @@ function mirrorRescheduleOnCalendar(oldEvent, newEvent, mode, config) {
     const cal = target.cal;
     const existing = findMirrorEventSafe_(cal, oldEvent.mirror_event_id);
     if (existing && typeof existing.isRecurringEvent === 'function' && existing.isRecurringEvent()) {
-      writeAuditLog({
+      writeAuditLog_({
         actor_key_name: 'MIRROR_Z',
         action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
         target_event_id: newEvent.event_id,
@@ -217,7 +217,7 @@ function mirrorRescheduleOnCalendar(oldEvent, newEvent, mode, config) {
       mirror_event_id: createdNew && createdNew.getId ? createdNew.getId() : '',
     };
   } catch (err) {
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: 'MIRROR_Z',
       action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
       target_event_id: newEvent.event_id,
@@ -235,14 +235,14 @@ function mirrorRescheduleOnCalendar(oldEvent, newEvent, mode, config) {
  * @param {Object} config 系統設定
  * @returns {{skipped?: boolean, ok: boolean, deleted?: boolean, error?: string}}
  */
-function mirrorDeleteOnCalendar(targetEvent, config) {
+function mirrorDeleteOnCalendar_(targetEvent, config) {
   try {
     const target = getMirrorTargetCalendar_(config);
     if (!target.cal) {
       if (target.reason === 'DISABLED') {
         return { ok: true, skipped: true, deleted: false };
       }
-      writeAuditLog({
+      writeAuditLog_({
         actor_key_name: 'MIRROR_Z',
         action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
         target_event_id: targetEvent.event_id,
@@ -255,7 +255,7 @@ function mirrorDeleteOnCalendar(targetEvent, config) {
     const existing = findMirrorEventSafe_(target.cal, targetEvent.mirror_event_id);
     if (existing) {
       if (typeof existing.isRecurringEvent === 'function' && existing.isRecurringEvent()) {
-        writeAuditLog({
+        writeAuditLog_({
           actor_key_name: 'MIRROR_Z',
           action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
           target_event_id: targetEvent.event_id,
@@ -269,7 +269,7 @@ function mirrorDeleteOnCalendar(targetEvent, config) {
     }
     return { ok: true, deleted: false };
   } catch (err) {
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: 'MIRROR_Z',
       action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
       target_event_id: targetEvent.event_id,
@@ -288,22 +288,22 @@ function mirrorDeleteOnCalendar(targetEvent, config) {
  * @param {boolean} [forceSync=false] 是否略過 15 秒節流快取強制同步
  * @returns {{ok: boolean, skipped?: boolean, throttled?: boolean, created?: number, updated?: number, deleted?: number, error?: string}}
  */
-function syncMirrorChangesFromCalendar(config, forceSync) {
+function syncMirrorChangesFromCalendar_(config, forceSync) {
   try {
-    const cfg = config || getSystemConfig(false);
+    const cfg = config || getSystemConfig_(false);
     const mirrorId =
       cfg && typeof cfg.mirror_calendar_id === 'string' ? cfg.mirror_calendar_id.trim() : '';
     if (!mirrorId) {
       return { ok: true, skipped: true, created: 0, updated: 0, deleted: 0 };
     }
 
-    if (!forceSync && cacheGetJson(CACHE_KEYS.MIRROR_SYNC)) {
+    if (!forceSync && cacheGetJson_(CACHE_KEYS.MIRROR_SYNC)) {
       return { ok: true, throttled: true, created: 0, updated: 0, deleted: 0 };
     }
 
     const target = getMirrorTargetCalendar_(cfg);
     if (!target.cal) {
-      writeAuditLog({
+      writeAuditLog_({
         actor_key_name: 'Z_CALENDAR_SYNC',
         action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
         result_status: AUDIT_STATUS.ERROR,
@@ -316,13 +316,13 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
     const nowMs = Date.now();
     const pastDays = Math.max(
       1,
-      resolveEffectiveDays(cfg.read_past_days),
-      resolveEffectiveDays(cfg.write_past_days)
+      resolveEffectiveDays_(cfg.read_past_days),
+      resolveEffectiveDays_(cfg.write_past_days)
     );
     const futureDays = Math.max(
       14,
-      resolveEffectiveDays(cfg.read_future_days),
-      resolveEffectiveDays(cfg.write_future_days)
+      resolveEffectiveDays_(cfg.read_future_days),
+      resolveEffectiveDays_(cfg.write_future_days)
     );
     const syncStart = new Date(nowMs - pastDays * 24 * 60 * 60 * 1000);
     const syncEnd = new Date(nowMs + futureDays * 24 * 60 * 60 * 1000);
@@ -336,7 +336,7 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
       }
     }
 
-    const ss = getGatewaySpreadsheet();
+    const ss = getGatewaySpreadsheet_();
     const vSheet = ss.getSheetByName(SHEET_NAMES.VIRTUAL_EVENTS);
     if (!vSheet) {
       throw new Error('找不到 Virtual_Events 工作表');
@@ -440,11 +440,11 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
     }
 
     if (updates.length === 0 && deletes.length === 0 && creates.length === 0) {
-      cachePutJson(CACHE_KEYS.MIRROR_SYNC, { ts: Date.now() }, CACHE_LIMITS.MIRROR_SYNC_TTL_SEC);
+      cachePutJson_(CACHE_KEYS.MIRROR_SYNC, { ts: Date.now() }, CACHE_LIMITS.MIRROR_SYNC_TTL_SEC);
       return { ok: true, created: 0, updated: 0, deleted: 0 };
     }
 
-    const lockOutcome = withScriptLock(function () {
+    const lockOutcome = withScriptLock_(function () {
       const lockedLastRow = vSheet.getLastRow();
       const lockedRows =
         lockedLastRow > 1 ? vSheet.getRange(2, 1, lockedLastRow - 1, colCount).getValues() : [];
@@ -472,18 +472,18 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
         if (!current || current.status !== EVENT_STATUS.ACTIVE) continue;
 
         const nextEv = Object.assign({}, current, {
-          title: sanitizeSheetText(u.title),
+          title: sanitizeSheetText_(u.title),
           start_iso: u.start_iso,
           end_iso: u.end_iso,
-          location: sanitizeSheetText(u.location || ''),
-          description: sanitizeSheetText(u.description || ''),
+          location: sanitizeSheetText_(u.location || ''),
+          description: sanitizeSheetText_(u.description || ''),
           is_all_day: Boolean(u.is_all_day),
           updated_at: nowIso,
         });
         vSheet.getRange(current._rowIndex, 1, 1, colCount).setValues([virtualEventToRow_(nextEv)]);
         updatedCount += 1;
 
-        writeAuditLog({
+        writeAuditLog_({
           actor_key_name: 'Z_CALENDAR_SYNC',
           action_type: AUDIT_ACTIONS.MIRROR_PULL_UPDATE,
           target_event_id: current.event_id,
@@ -514,7 +514,7 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
         vSheet.getRange(current._rowIndex, 1, 1, colCount).setValues([virtualEventToRow_(nextEv)]);
         deletedCount += 1;
 
-        writeAuditLog({
+        writeAuditLog_({
           actor_key_name: 'Z_CALENDAR_SYNC',
           action_type: AUDIT_ACTIONS.MIRROR_PULL_DELETE,
           target_event_id: current.event_id,
@@ -535,7 +535,7 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
           event_id: generateVirtualEventId_(),
           parent_event_id: '',
           status: EVENT_STATUS.ACTIVE,
-          title: sanitizeSheetText(c.title),
+          title: sanitizeSheetText_(c.title),
           start_iso: c.start_iso,
           end_iso: c.end_iso,
           color: EVENT_DEFAULTS.DEFAULT_COLOR,
@@ -544,14 +544,14 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
           created_at: nowIso,
           updated_at: nowIso,
           mirror_event_id: c.mirror_event_id,
-          location: sanitizeSheetText(c.location || ''),
-          description: sanitizeSheetText(c.description || ''),
+          location: sanitizeSheetText_(c.location || ''),
+          description: sanitizeSheetText_(c.description || ''),
           is_all_day: Boolean(c.is_all_day),
         };
         newRows.push(virtualEventToRow_(newEv));
         createdCount += 1;
 
-        writeAuditLog({
+        writeAuditLog_({
           actor_key_name: 'Z_CALENDAR_SYNC',
           action_type: AUDIT_ACTIONS.MIRROR_PULL_CREATE,
           target_event_id: newEv.event_id,
@@ -566,8 +566,8 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
         vSheet.getRange(appendRowStart, 1, newRows.length, colCount).setValues(newRows);
       }
 
-      cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
-      cachePutJson(CACHE_KEYS.MIRROR_SYNC, { ts: Date.now() }, CACHE_LIMITS.MIRROR_SYNC_TTL_SEC);
+      cacheRemove_(CACHE_KEYS.EVENTS_ACTIVE);
+      cachePutJson_(CACHE_KEYS.MIRROR_SYNC, { ts: Date.now() }, CACHE_LIMITS.MIRROR_SYNC_TTL_SEC);
 
       return { created: createdCount, updated: updatedCount, deleted: deletedCount };
     });
@@ -577,7 +577,7 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
     }
     return Object.assign({ ok: true }, lockOutcome.result);
   } catch (err) {
-    writeAuditLog({
+    writeAuditLog_({
       actor_key_name: 'Z_CALENDAR_SYNC',
       action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
       result_status: AUDIT_STATUS.ERROR,
@@ -590,9 +590,13 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     getMirrorTargetCalendar_,
-    mirrorCreateToCalendar,
-    mirrorRescheduleOnCalendar,
-    mirrorDeleteOnCalendar,
-    syncMirrorChangesFromCalendar,
+    mirrorCreateToCalendar: mirrorCreateToCalendar_,
+    mirrorCreateToCalendar_,
+    mirrorRescheduleOnCalendar: mirrorRescheduleOnCalendar_,
+    mirrorRescheduleOnCalendar_,
+    mirrorDeleteOnCalendar: mirrorDeleteOnCalendar_,
+    mirrorDeleteOnCalendar_,
+    syncMirrorChangesFromCalendar: syncMirrorChangesFromCalendar_,
+    syncMirrorChangesFromCalendar_,
   };
 }
