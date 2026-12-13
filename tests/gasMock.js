@@ -314,7 +314,6 @@ function installGasMocks() {
     XFrameOptionsMode: {
       ALLOWALL: 'ALLOWALL',
       DEFAULT: 'DEFAULT',
-      DENY: 'DENY',
     },
     createHtmlOutputFromFile(filename) {
       let title = '';
@@ -331,6 +330,9 @@ function installGasMocks() {
           return this;
         },
         setXFrameOptionsMode(mode) {
+          if (mode !== 'ALLOWALL' && mode !== 'DEFAULT') {
+            throw new Error('Invalid XFrameOptionsMode: ' + mode);
+          }
           xFrame = mode;
           return this;
         },

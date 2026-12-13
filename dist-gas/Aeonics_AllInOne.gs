@@ -3590,10 +3590,11 @@ function doGet(e) {
     }
 
     // 預設（或 ?format=ui）開啟 FullCalendar Web UI
+    // TODO(security): GAS HtmlService.XFrameOptionsMode 僅支援 DEFAULT 與 ALLOWALL（不支援 DENY）；DEFAULT 為最嚴格的反點擊劫持模式。
     return HtmlService.createHtmlOutputFromFile('WebUI')
       .setTitle('Aeonics — Safe Calendar Sandbox')
       .addMetaTag('viewport', 'width=device-width, initial-scale=1')
-      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DENY);
+      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
   } catch (err) {
     Logger.log('[GatewayApi] doGet 未預期錯誤: %s', err.message);
     return jsonOutput_(

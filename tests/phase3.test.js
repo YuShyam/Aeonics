@@ -29,10 +29,10 @@ describe('Phase 3: FullCalendar Web UI 與後端 RPC 橋接', () => {
     readonlyKey = api.createAccessKey('Rainlendar', 'readonly', '', 'INIT').key.raw_key;
   });
 
-  it('doGet 預設應回傳 WebUI HtmlService 頁面並設定 XFrameOptionsMode.DENY；health 應回 JSON', () => {
+  it('doGet 預設應回傳 WebUI HtmlService 頁面並設定 XFrameOptionsMode.DEFAULT；health 應回 JSON', () => {
     const htmlOut = api.doGet({});
     assert.equal(htmlOut.getFilename(), 'WebUI');
-    assert.equal(htmlOut.getXFrameOptionsMode(), 'DENY');
+    assert.equal(htmlOut.getXFrameOptionsMode(), 'DEFAULT');
 
     const healthOut = api.doGet({ parameter: { format: 'health' } });
     assert.equal(healthOut.getMimeType(), 'application/json');
