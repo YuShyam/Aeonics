@@ -846,6 +846,20 @@
           </div>
         </div>
         <div class="field">
+          <label class="cal-check-item" style="display: inline-flex; width: auto; padding: 4px 0; border: 0;">
+            <input id="evtAllDayInput" type="checkbox">
+            <span>全天活動</span>
+          </label>
+        </div>
+        <div class="field">
+          <label for="evtLocationInput">地點／地址（選填）</label>
+          <input id="evtLocationInput" type="text" maxlength="500" placeholder="例如：台北市信義區... 或會議連結">
+        </div>
+        <div class="field">
+          <label for="evtDescInput">備註內容（選填）</label>
+          <textarea id="evtDescInput" maxlength="2000" placeholder="議程、注意事項或相關資訊" style="min-height: 76px;"></textarea>
+        </div>
+        <div class="field">
           <label for="evtColorInput">標籤顏色</label>
           <select id="evtColorInput">
             <option value="#1A73E8">藍色（預設）</option>
@@ -1478,6 +1492,9 @@
           el('evtTitleInput').value = existingEvent.title || '';
           el('evtStartInput').value = toLocalInputValue(existingEvent.start_iso);
           el('evtEndInput').value = toLocalInputValue(existingEvent.end_iso);
+          el('evtAllDayInput').checked = Boolean(existingEvent.is_all_day);
+          el('evtLocationInput').value = existingEvent.location || '';
+          el('evtDescInput').value = existingEvent.description || '';
           el('evtColorInput').value = existingEvent.color || '#1A73E8';
         } else {
           editingEventId = null;
@@ -1487,6 +1504,9 @@
           const end = defaultEnd ? new Date(defaultEnd) : new Date(now.getTime() + 3600000);
           el('evtStartInput').value = toLocalInputValue(now.toISOString());
           el('evtEndInput').value = toLocalInputValue(end.toISOString());
+          el('evtAllDayInput').checked = false;
+          el('evtLocationInput').value = '';
+          el('evtDescInput').value = '';
           el('evtColorInput').value = '#1A73E8';
         }
         dlg.showModal();
@@ -1507,6 +1527,9 @@
           ['來源', ev.source_type === 'virtual' ? 'Aeonics 虛擬行程' : (ev.source_calendar || '原始日曆（唯讀）')],
           ['狀態', ev.status || 'active'],
         ];
+        if (ev.is_all_day) rows.push(['時段', '全天活動']);
+        if (ev.location) rows.push(['地點', ev.location]);
+        if (ev.description) rows.push(['備註', ev.description]);
         if (ev.parent_event_id) rows.push(['前代版本', ev.parent_event_id]);
         if (ev.created_by_key) rows.push(['建立者', ev.created_by_key]);
 
@@ -1786,6 +1809,9 @@
           title: el('evtTitleInput').value.trim(),
           start_iso: startDate.toISOString(),
           end_iso: endDate.toISOString(),
+          is_all_day: el('evtAllDayInput').checked,
+          location: el('evtLocationInput').value.trim(),
+          description: el('evtDescInput').value.trim(),
           color: el('evtColorInput').value,
         };
 

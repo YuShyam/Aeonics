@@ -73,9 +73,14 @@ function mirrorCreateToCalendar(virtualEvent, config) {
 
     const start = new Date(virtualEvent.start_iso);
     const end = new Date(virtualEvent.end_iso);
-    const created = target.cal.createEvent(virtualEvent.title, start, end, {
-      description: 'Synced by Aeonics (' + virtualEvent.event_id + ')',
-    });
+    const eventOpts = {
+      location: virtualEvent.location || '',
+      description: virtualEvent.description || '',
+    };
+    const created =
+      virtualEvent.is_all_day && typeof target.cal.createAllDayEvent === 'function'
+        ? target.cal.createAllDayEvent(virtualEvent.title, start, end, eventOpts)
+        : target.cal.createEvent(virtualEvent.title, start, end, eventOpts);
     return {
       ok: true,
       mirror_event_id: created && created.getId ? created.getId() : '',
@@ -133,18 +138,44 @@ function mirrorRescheduleOnCalendar(oldEvent, newEvent, mode, config) {
       return { ok: false, blocked_recurring: true, error: 'RECURRING_EVENT_PROTECTED' };
     }
 
+    const directOpts = {
+      location: newEvent.location || '',
+      description: newEvent.description || '',
+    };
+
     if (mode === MUTATION_MODES.DIRECT_WRITE) {
       if (existing) {
         existing.setTitle(newEvent.title);
-        existing.setTime(new Date(newEvent.start_iso), new Date(newEvent.end_iso));
+        if (
+          newEvent.is_all_day &&
+          typeof existing.setAllDayDates === 'function'
+        ) {
+          existing.setAllDayDates(new Date(newEvent.start_iso), new Date(newEvent.end_iso));
+        } else {
+          existing.setTime(new Date(newEvent.start_iso), new Date(newEvent.end_iso));
+        }
+        if (typeof existing.setLocation === 'function') {
+          existing.setLocation(directOpts.location);
+        }
+        if (typeof existing.setDescription === 'function') {
+          existing.setDescription(directOpts.description);
+        }
         return { ok: true, mirror_event_id: existing.getId() };
       }
-      const createdDirect = cal.createEvent(
-        newEvent.title,
-        new Date(newEvent.start_iso),
-        new Date(newEvent.end_iso),
-        { description: 'Synced by Aeonics (' + newEvent.event_id + ')' }
-      );
+      const createdDirect =
+        newEvent.is_all_day && typeof cal.createAllDayEvent === 'function'
+          ? cal.createAllDayEvent(
+              newEvent.title,
+              new Date(newEvent.start_iso),
+              new Date(newEvent.end_iso),
+              directOpts
+            )
+          : cal.createEvent(
+              newEvent.title,
+              new Date(newEvent.start_iso),
+              new Date(newEvent.end_iso),
+              directOpts
+            );
       return {
         ok: true,
         mirror_event_id: createdDirect && createdDirect.getId ? createdDirect.getId() : '',
@@ -167,12 +198,20 @@ function mirrorRescheduleOnCalendar(oldEvent, newEvent, mode, config) {
       }
     }
 
-    const createdNew = cal.createEvent(
-      newEvent.title,
-      new Date(newEvent.start_iso),
-      new Date(newEvent.end_iso),
-      { description: 'Synced by Aeonics (' + newEvent.event_id + ')' }
-    );
+    const createdNew =
+      newEvent.is_all_day && typeof cal.createAllDayEvent === 'function'
+        ? cal.createAllDayEvent(
+            newEvent.title,
+            new Date(newEvent.start_iso),
+            new Date(newEvent.end_iso),
+            directOpts
+          )
+        : cal.createEvent(
+            newEvent.title,
+            new Date(newEvent.start_iso),
+            new Date(newEvent.end_iso),
+            directOpts
+          );
     return {
       ok: true,
       mirror_event_id: createdNew && createdNew.getId ? createdNew.getId() : '',
@@ -350,16 +389,29 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
       const zEnd = zEvent.getEndTime();
       const zStartMs = zStart.getTime();
       const zEndMs = zEnd.getTime();
+      const zLocation = typeof zEvent.getLocation === 'function' ? String(zEvent.getLocation() || '') : '';
+      const zDescription = typeof zEvent.getDescription === 'function' ? String(zEvent.getDescription() || '') : '';
+      const zAllDay = typeof zEvent.isAllDayEvent === 'function' ? Boolean(zEvent.isAllDayEvent()) : false;
       const vStartMs = new Date(v.start_iso).getTime();
       const vEndMs = new Date(v.end_iso).getTime();
 
-      if (zTitle !== v.title || zStartMs !== vStartMs || zEndMs !== vEndMs) {
+      if (
+        zTitle !== v.title ||
+        zStartMs !== vStartMs ||
+        zEndMs !== vEndMs ||
+        zLocation !== (v.location || '') ||
+        zDescription !== (v.description || '') ||
+        zAllDay !== Boolean(v.is_all_day)
+      ) {
         updates.push({
           event_id: v.event_id,
           mirror_event_id: v.mirror_event_id,
           title: zTitle,
           start_iso: zStart.toISOString(),
           end_iso: zEnd.toISOString(),
+          location: zLocation,
+          description: zDescription,
+          is_all_day: zAllDay,
         });
       }
     }
@@ -381,6 +433,9 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
         title: zTitle || '(無標題)',
         start_iso: zEvent.getStartTime().toISOString(),
         end_iso: zEvent.getEndTime().toISOString(),
+        location: typeof zEvent.getLocation === 'function' ? String(zEvent.getLocation() || '') : '',
+        description: typeof zEvent.getDescription === 'function' ? String(zEvent.getDescription() || '') : '',
+        is_all_day: typeof zEvent.isAllDayEvent === 'function' ? Boolean(zEvent.isAllDayEvent()) : false,
       });
     }
 
@@ -420,6 +475,9 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
           title: sanitizeSheetText(u.title),
           start_iso: u.start_iso,
           end_iso: u.end_iso,
+          location: sanitizeSheetText(u.location || ''),
+          description: sanitizeSheetText(u.description || ''),
+          is_all_day: Boolean(u.is_all_day),
           updated_at: nowIso,
         });
         vSheet.getRange(current._rowIndex, 1, 1, colCount).setValues([virtualEventToRow_(nextEv)]);
@@ -486,6 +544,9 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
           created_at: nowIso,
           updated_at: nowIso,
           mirror_event_id: c.mirror_event_id,
+          location: sanitizeSheetText(c.location || ''),
+          description: sanitizeSheetText(c.description || ''),
+          is_all_day: Boolean(c.is_all_day),
         };
         newRows.push(virtualEventToRow_(newEv));
         createdCount += 1;

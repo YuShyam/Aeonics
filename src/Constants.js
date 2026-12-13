@@ -27,6 +27,9 @@ const SHEET_HEADERS = Object.freeze({
     'created_at',
     'updated_at',
     'mirror_event_id',
+    'location',
+    'description',
+    'is_all_day',
   ],
   [SHEET_NAMES.AUDIT_LOG]: [
     'log_id',
@@ -67,6 +70,9 @@ const SHEET_HEADERS = Object.freeze({
     'created_at',
     'updated_at',
     'mirror_event_id',
+    'location',
+    'description',
+    'is_all_day',
   ],
 });
 

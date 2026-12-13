@@ -137,7 +137,13 @@ function buildIcsCalendar(events, options) {
     }
 
     lines.push('SUMMARY:' + summary);
-    lines.push('DESCRIPTION:' + escapeIcsText_(descriptionParts.join(' | ')));
+    if (ev.location) {
+      lines.push('LOCATION:' + escapeIcsText_(ev.location));
+    }
+    const descBody = ev.description
+      ? String(ev.description) + '\n\n' + descriptionParts.join(' | ')
+      : descriptionParts.join(' | ');
+    lines.push('DESCRIPTION:' + escapeIcsText_(descBody));
     lines.push('STATUS:' + (isCancelled ? 'CANCELLED' : 'CONFIRMED'));
     lines.push('TRANSP:' + (isCancelled ? 'TRANSPARENT' : 'OPAQUE'));
     lines.push('SEQUENCE:' + (isCancelled ? '2' : '1'));

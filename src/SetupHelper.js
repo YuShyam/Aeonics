@@ -121,11 +121,11 @@ function buildAiAgentPrompt(webAppUrl, contributorKey, config) {
     '```json',
     '{"key":"' + contributorKey + '","action":"list_events","payload":{}}',
     '```',
-    '2. **建立虛擬行程**（時間需在允許窗口內）：',
+    '2. **建立虛擬行程**（時間需在允許窗口內；`location`、`description`、`is_all_day` 為選填）：',
     '```json',
-    '{"key":"' + contributorKey + '","action":"create_event","payload":{"title":"會議標題","start_iso":"2026-12-15T14:00:00+08:00","end_iso":"2026-12-15T15:00:00+08:00"}}',
+    '{"key":"' + contributorKey + '","action":"create_event","payload":{"title":"會議標題","start_iso":"2026-12-15T14:00:00+08:00","end_iso":"2026-12-15T15:00:00+08:00","location":"地點或會議連結","description":"備註與議程","is_all_day":false}}',
     '```',
-    '3. **調整／改期虛擬行程**（必須帶既有 `event_id`）：',
+    '3. **調整／改期虛擬行程**（必須帶既有 `event_id`；未傳的 `title`、`location`、`description` 會自動沿用原值）：',
     '```json',
     '{"key":"' + contributorKey + '","action":"reschedule_event","payload":{"event_id":"vevt_xxx","title":"新標題","start_iso":"2026-12-16T10:00:00+08:00","end_iso":"2026-12-16T11:00:00+08:00"}}',
     '```'
@@ -141,6 +141,7 @@ function buildAiAgentPrompt(webAppUrl, contributorKey, config) {
   lines.push('');
   lines.push('## 排程工作守則');
   lines.push('- 只有在我明確要求排程或調整時才寫入，不要自行新增未經確認的行程；標題或時間不明確時，先問我再動手。');
+  lines.push('- 系統支援 `title`、`start_iso`、`end_iso`、`location`（地點）、`description`（備註）、`is_all_day`（全天活動）；基於寄信資安防護，不支援自動寄發邀請人（`guests`）。');
   lines.push('- 建立前先呼叫 `list_events` 查重（檢查空檔與衝突時僅以 `status === "active"` 為準，忽略 `status === "superseded"` 的 `[已取消]` 留痕紀錄）。');
   lines.push('- 建立或調整完成後，再呼叫 `list_events` 驗證結果，並回報標題、起訖時間與 `event_id`。');
   lines.push('- `event_id` 開頭為 `src_` 或 `ext_` 的是唯讀原始日曆，嚴禁嘗試修改或刪除。');

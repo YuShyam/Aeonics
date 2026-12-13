@@ -48,6 +48,9 @@ function rowToVirtualEvent_(row, rowIndex) {
     created_at: String(row[9] || '').trim(),
     updated_at: String(row[10] || '').trim(),
     mirror_event_id: String(row[11] || '').trim(),
+    location: String(row[12] || ''),
+    description: String(row[13] || ''),
+    is_all_day: row[14] === true || String(row[14] || '').toUpperCase() === 'TRUE',
     source_type: 'virtual',
     readonly: false,
   };
@@ -73,6 +76,9 @@ function virtualEventToRow_(ev) {
     ev.created_at,
     ev.updated_at,
     ev.mirror_event_id || '',
+    sanitizeSheetText(ev.location || ''),
+    sanitizeSheetText(ev.description || ''),
+    Boolean(ev.is_all_day),
   ];
 }
 
@@ -96,6 +102,9 @@ function toPublicVirtualEvent_(ev) {
     created_at: ev.created_at,
     updated_at: ev.updated_at,
     mirror_event_id: ev.mirror_event_id || '',
+    location: ev.location || '',
+    description: ev.description || '',
+    is_all_day: Boolean(ev.is_all_day),
     source_type: 'virtual',
     readonly: ev.status !== EVENT_STATUS.ACTIVE,
   };
@@ -241,6 +250,13 @@ function validateEventPayload_(input, config) {
       ? input.color.trim()
       : EVENT_DEFAULTS.DEFAULT_COLOR;
 
+  const location =
+    typeof input.location === 'string' ? input.location.trim().slice(0, 500) : '';
+  const description =
+    typeof input.description === 'string' ? input.description.trim().slice(0, 2000) : '';
+  const isAllDay =
+    input.is_all_day === true || String(input.is_all_day || '').trim().toLowerCase() === 'true';
+
   return {
     valid: true,
     sanitized: {
@@ -248,6 +264,9 @@ function validateEventPayload_(input, config) {
       start_iso: startDate.toISOString(),
       end_iso: endDate.toISOString(),
       color: color,
+      location: location,
+      description: description,
+      is_all_day: isAllDay,
       notify_enabled: false, // 外部建立預設強制關閉通知
     },
   };
@@ -329,6 +348,9 @@ function createVirtualEvent(input, actorKeyName) {
       created_at: nowIso,
       updated_at: nowIso,
       mirror_event_id: '',
+      location: clean.location,
+      description: clean.description,
+      is_all_day: clean.is_all_day,
     };
 
     const mirrorRes =
@@ -441,7 +463,7 @@ function rescheduleVirtualEvent(input, actorKeyName) {
       };
     }
 
-    // 若未傳入新標題或色碼，沿用原事件數值
+    // 若未傳入新欄位，沿用原事件數值（避免拖曳改期時清空地點與備註）
     const mergedInput = {
       title:
         typeof input.title === 'string' && input.title.trim().length > 0
@@ -450,6 +472,9 @@ function rescheduleVirtualEvent(input, actorKeyName) {
       start_iso: input.start_iso || oldEvent.start_iso,
       end_iso: input.end_iso || oldEvent.end_iso,
       color: input.color || oldEvent.color,
+      location: input.location !== undefined ? input.location : oldEvent.location || '',
+      description: input.description !== undefined ? input.description : oldEvent.description || '',
+      is_all_day: input.is_all_day !== undefined ? input.is_all_day : Boolean(oldEvent.is_all_day),
     };
 
     const validation = validateEventPayload_(mergedInput, config);
@@ -484,6 +509,9 @@ function rescheduleVirtualEvent(input, actorKeyName) {
         start_iso: clean.start_iso,
         end_iso: clean.end_iso,
         color: clean.color,
+        location: clean.location,
+        description: clean.description,
+        is_all_day: clean.is_all_day,
         updated_at: nowIso,
       });
 
@@ -547,6 +575,9 @@ function rescheduleVirtualEvent(input, actorKeyName) {
       created_at: nowIso,
       updated_at: nowIso,
       mirror_event_id: '',
+      location: clean.location,
+      description: clean.description,
+      is_all_day: clean.is_all_day,
     };
 
     const mirrorMove =

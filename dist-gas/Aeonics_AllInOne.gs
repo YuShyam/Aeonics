@@ -40,6 +40,9 @@ const SHEET_HEADERS = Object.freeze({
     'created_at',
     'updated_at',
     'mirror_event_id',
+    'location',
+    'description',
+    'is_all_day',
   ],
   [SHEET_NAMES.AUDIT_LOG]: [
     'log_id',
@@ -80,6 +83,9 @@ const SHEET_HEADERS = Object.freeze({
     'created_at',
     'updated_at',
     'mirror_event_id',
+    'location',
+    'description',
+    'is_all_day',
   ],
 });
 
@@ -1952,9 +1958,18 @@ function parseExternalIcsEvents(icsText, windowStart, windowEnd, sourceLabel) {
 
     let uid = '';
     let summary = '';
+    let location = '';
+    let description = '';
     let dtStartRaw = '';
     let dtEndRaw = '';
     let status = '';
+
+    const unescapeIcsField = (s) =>
+      String(s || '')
+        .replace(/\\n/gi, '\n')
+        .replace(/\\,/g, ',')
+        .replace(/\\;/g, ';')
+        .replace(/\\\\/g, '\\');
 
     for (let j = 0; j < lines.length; j++) {
       const line = lines[j];
@@ -1968,11 +1983,11 @@ function parseExternalIcsEvents(icsText, windowStart, windowEnd, sourceLabel) {
       if (keyPart === 'UID') {
         uid = valPart;
       } else if (keyPart === 'SUMMARY' || keyPart.indexOf('SUMMARY;') === 0) {
-        summary = valPart
-          .replace(/\\n/gi, ' ')
-          .replace(/\\,/g, ',')
-          .replace(/\\;/g, ';')
-          .replace(/\\\\/g, '\\');
+        summary = unescapeIcsField(valPart).replace(/\n/g, ' ');
+      } else if (keyPart === 'LOCATION' || keyPart.indexOf('LOCATION;') === 0) {
+        location = unescapeIcsField(valPart).replace(/\n/g, ' ');
+      } else if (keyPart === 'DESCRIPTION' || keyPart.indexOf('DESCRIPTION;') === 0) {
+        description = unescapeIcsField(valPart);
       } else if (keyPart === 'DTSTART' || keyPart.indexOf('DTSTART;') === 0) {
         dtStartRaw = valPart;
       } else if (keyPart === 'DTEND' || keyPart.indexOf('DTEND;') === 0) {
@@ -2006,6 +2021,8 @@ function parseExternalIcsEvents(icsText, windowStart, windowEnd, sourceLabel) {
       readonly: true,
       status: EVENT_STATUS.ACTIVE,
       title: summary || '(無標題)',
+      location: location,
+      description: description,
       start_iso: startParsed.iso,
       end_iso: endParsed.iso,
       is_all_day: startParsed.isAllDay,
@@ -2072,6 +2089,8 @@ function fetchReadOnlySourceEvents(forceRefresh) {
           readonly: true,
           status: EVENT_STATUS.ACTIVE,
           title: ev.getTitle() || '(無標題)',
+          location: typeof ev.getLocation === 'function' ? String(ev.getLocation() || '') : '',
+          description: typeof ev.getDescription === 'function' ? String(ev.getDescription() || '') : '',
           start_iso: ev.getStartTime().toISOString(),
           end_iso: ev.getEndTime().toISOString(),
           is_all_day: Boolean(ev.isAllDayEvent()),
@@ -2102,6 +2121,8 @@ function fetchReadOnlySourceEvents(forceRefresh) {
               is_recurring: true,
               status: EVENT_STATUS.ACTIVE,
               title: ev.getTitle() || '(無標題)',
+              location: typeof ev.getLocation === 'function' ? String(ev.getLocation() || '') : '',
+              description: typeof ev.getDescription === 'function' ? String(ev.getDescription() || '') : '',
               start_iso: ev.getStartTime().toISOString(),
               end_iso: ev.getEndTime().toISOString(),
               is_all_day: Boolean(ev.isAllDayEvent()),
@@ -2239,9 +2260,14 @@ function mirrorCreateToCalendar(virtualEvent, config) {
 
     const start = new Date(virtualEvent.start_iso);
     const end = new Date(virtualEvent.end_iso);
-    const created = target.cal.createEvent(virtualEvent.title, start, end, {
-      description: 'Synced by Aeonics (' + virtualEvent.event_id + ')',
-    });
+    const eventOpts = {
+      location: virtualEvent.location || '',
+      description: virtualEvent.description || '',
+    };
+    const created =
+      virtualEvent.is_all_day && typeof target.cal.createAllDayEvent === 'function'
+        ? target.cal.createAllDayEvent(virtualEvent.title, start, end, eventOpts)
+        : target.cal.createEvent(virtualEvent.title, start, end, eventOpts);
     return {
       ok: true,
       mirror_event_id: created && created.getId ? created.getId() : '',
@@ -2299,18 +2325,44 @@ function mirrorRescheduleOnCalendar(oldEvent, newEvent, mode, config) {
       return { ok: false, blocked_recurring: true, error: 'RECURRING_EVENT_PROTECTED' };
     }
 
+    const directOpts = {
+      location: newEvent.location || '',
+      description: newEvent.description || '',
+    };
+
     if (mode === MUTATION_MODES.DIRECT_WRITE) {
       if (existing) {
         existing.setTitle(newEvent.title);
-        existing.setTime(new Date(newEvent.start_iso), new Date(newEvent.end_iso));
+        if (
+          newEvent.is_all_day &&
+          typeof existing.setAllDayDates === 'function'
+        ) {
+          existing.setAllDayDates(new Date(newEvent.start_iso), new Date(newEvent.end_iso));
+        } else {
+          existing.setTime(new Date(newEvent.start_iso), new Date(newEvent.end_iso));
+        }
+        if (typeof existing.setLocation === 'function') {
+          existing.setLocation(directOpts.location);
+        }
+        if (typeof existing.setDescription === 'function') {
+          existing.setDescription(directOpts.description);
+        }
         return { ok: true, mirror_event_id: existing.getId() };
       }
-      const createdDirect = cal.createEvent(
-        newEvent.title,
-        new Date(newEvent.start_iso),
-        new Date(newEvent.end_iso),
-        { description: 'Synced by Aeonics (' + newEvent.event_id + ')' }
-      );
+      const createdDirect =
+        newEvent.is_all_day && typeof cal.createAllDayEvent === 'function'
+          ? cal.createAllDayEvent(
+              newEvent.title,
+              new Date(newEvent.start_iso),
+              new Date(newEvent.end_iso),
+              directOpts
+            )
+          : cal.createEvent(
+              newEvent.title,
+              new Date(newEvent.start_iso),
+              new Date(newEvent.end_iso),
+              directOpts
+            );
       return {
         ok: true,
         mirror_event_id: createdDirect && createdDirect.getId ? createdDirect.getId() : '',
@@ -2333,12 +2385,20 @@ function mirrorRescheduleOnCalendar(oldEvent, newEvent, mode, config) {
       }
     }
 
-    const createdNew = cal.createEvent(
-      newEvent.title,
-      new Date(newEvent.start_iso),
-      new Date(newEvent.end_iso),
-      { description: 'Synced by Aeonics (' + newEvent.event_id + ')' }
-    );
+    const createdNew =
+      newEvent.is_all_day && typeof cal.createAllDayEvent === 'function'
+        ? cal.createAllDayEvent(
+            newEvent.title,
+            new Date(newEvent.start_iso),
+            new Date(newEvent.end_iso),
+            directOpts
+          )
+        : cal.createEvent(
+            newEvent.title,
+            new Date(newEvent.start_iso),
+            new Date(newEvent.end_iso),
+            directOpts
+          );
     return {
       ok: true,
       mirror_event_id: createdNew && createdNew.getId ? createdNew.getId() : '',
@@ -2516,16 +2576,29 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
       const zEnd = zEvent.getEndTime();
       const zStartMs = zStart.getTime();
       const zEndMs = zEnd.getTime();
+      const zLocation = typeof zEvent.getLocation === 'function' ? String(zEvent.getLocation() || '') : '';
+      const zDescription = typeof zEvent.getDescription === 'function' ? String(zEvent.getDescription() || '') : '';
+      const zAllDay = typeof zEvent.isAllDayEvent === 'function' ? Boolean(zEvent.isAllDayEvent()) : false;
       const vStartMs = new Date(v.start_iso).getTime();
       const vEndMs = new Date(v.end_iso).getTime();
 
-      if (zTitle !== v.title || zStartMs !== vStartMs || zEndMs !== vEndMs) {
+      if (
+        zTitle !== v.title ||
+        zStartMs !== vStartMs ||
+        zEndMs !== vEndMs ||
+        zLocation !== (v.location || '') ||
+        zDescription !== (v.description || '') ||
+        zAllDay !== Boolean(v.is_all_day)
+      ) {
         updates.push({
           event_id: v.event_id,
           mirror_event_id: v.mirror_event_id,
           title: zTitle,
           start_iso: zStart.toISOString(),
           end_iso: zEnd.toISOString(),
+          location: zLocation,
+          description: zDescription,
+          is_all_day: zAllDay,
         });
       }
     }
@@ -2547,6 +2620,9 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
         title: zTitle || '(無標題)',
         start_iso: zEvent.getStartTime().toISOString(),
         end_iso: zEvent.getEndTime().toISOString(),
+        location: typeof zEvent.getLocation === 'function' ? String(zEvent.getLocation() || '') : '',
+        description: typeof zEvent.getDescription === 'function' ? String(zEvent.getDescription() || '') : '',
+        is_all_day: typeof zEvent.isAllDayEvent === 'function' ? Boolean(zEvent.isAllDayEvent()) : false,
       });
     }
 
@@ -2586,6 +2662,9 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
           title: sanitizeSheetText(u.title),
           start_iso: u.start_iso,
           end_iso: u.end_iso,
+          location: sanitizeSheetText(u.location || ''),
+          description: sanitizeSheetText(u.description || ''),
+          is_all_day: Boolean(u.is_all_day),
           updated_at: nowIso,
         });
         vSheet.getRange(current._rowIndex, 1, 1, colCount).setValues([virtualEventToRow_(nextEv)]);
@@ -2652,6 +2731,9 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
           created_at: nowIso,
           updated_at: nowIso,
           mirror_event_id: c.mirror_event_id,
+          location: sanitizeSheetText(c.location || ''),
+          description: sanitizeSheetText(c.description || ''),
+          is_all_day: Boolean(c.is_all_day),
         };
         newRows.push(virtualEventToRow_(newEv));
         createdCount += 1;
@@ -2745,6 +2827,9 @@ function rowToVirtualEvent_(row, rowIndex) {
     created_at: String(row[9] || '').trim(),
     updated_at: String(row[10] || '').trim(),
     mirror_event_id: String(row[11] || '').trim(),
+    location: String(row[12] || ''),
+    description: String(row[13] || ''),
+    is_all_day: row[14] === true || String(row[14] || '').toUpperCase() === 'TRUE',
     source_type: 'virtual',
     readonly: false,
   };
@@ -2770,6 +2855,9 @@ function virtualEventToRow_(ev) {
     ev.created_at,
     ev.updated_at,
     ev.mirror_event_id || '',
+    sanitizeSheetText(ev.location || ''),
+    sanitizeSheetText(ev.description || ''),
+    Boolean(ev.is_all_day),
   ];
 }
 
@@ -2793,6 +2881,9 @@ function toPublicVirtualEvent_(ev) {
     created_at: ev.created_at,
     updated_at: ev.updated_at,
     mirror_event_id: ev.mirror_event_id || '',
+    location: ev.location || '',
+    description: ev.description || '',
+    is_all_day: Boolean(ev.is_all_day),
     source_type: 'virtual',
     readonly: ev.status !== EVENT_STATUS.ACTIVE,
   };
@@ -2938,6 +3029,13 @@ function validateEventPayload_(input, config) {
       ? input.color.trim()
       : EVENT_DEFAULTS.DEFAULT_COLOR;
 
+  const location =
+    typeof input.location === 'string' ? input.location.trim().slice(0, 500) : '';
+  const description =
+    typeof input.description === 'string' ? input.description.trim().slice(0, 2000) : '';
+  const isAllDay =
+    input.is_all_day === true || String(input.is_all_day || '').trim().toLowerCase() === 'true';
+
   return {
     valid: true,
     sanitized: {
@@ -2945,6 +3043,9 @@ function validateEventPayload_(input, config) {
       start_iso: startDate.toISOString(),
       end_iso: endDate.toISOString(),
       color: color,
+      location: location,
+      description: description,
+      is_all_day: isAllDay,
       notify_enabled: false, // 外部建立預設強制關閉通知
     },
   };
@@ -3026,6 +3127,9 @@ function createVirtualEvent(input, actorKeyName) {
       created_at: nowIso,
       updated_at: nowIso,
       mirror_event_id: '',
+      location: clean.location,
+      description: clean.description,
+      is_all_day: clean.is_all_day,
     };
 
     const mirrorRes =
@@ -3138,7 +3242,7 @@ function rescheduleVirtualEvent(input, actorKeyName) {
       };
     }
 
-    // 若未傳入新標題或色碼，沿用原事件數值
+    // 若未傳入新欄位，沿用原事件數值（避免拖曳改期時清空地點與備註）
     const mergedInput = {
       title:
         typeof input.title === 'string' && input.title.trim().length > 0
@@ -3147,6 +3251,9 @@ function rescheduleVirtualEvent(input, actorKeyName) {
       start_iso: input.start_iso || oldEvent.start_iso,
       end_iso: input.end_iso || oldEvent.end_iso,
       color: input.color || oldEvent.color,
+      location: input.location !== undefined ? input.location : oldEvent.location || '',
+      description: input.description !== undefined ? input.description : oldEvent.description || '',
+      is_all_day: input.is_all_day !== undefined ? input.is_all_day : Boolean(oldEvent.is_all_day),
     };
 
     const validation = validateEventPayload_(mergedInput, config);
@@ -3181,6 +3288,9 @@ function rescheduleVirtualEvent(input, actorKeyName) {
         start_iso: clean.start_iso,
         end_iso: clean.end_iso,
         color: clean.color,
+        location: clean.location,
+        description: clean.description,
+        is_all_day: clean.is_all_day,
         updated_at: nowIso,
       });
 
@@ -3244,6 +3354,9 @@ function rescheduleVirtualEvent(input, actorKeyName) {
       created_at: nowIso,
       updated_at: nowIso,
       mirror_event_id: '',
+      location: clean.location,
+      description: clean.description,
+      is_all_day: clean.is_all_day,
     };
 
     const mirrorMove =
@@ -3560,7 +3673,13 @@ function buildIcsCalendar(events, options) {
     }
 
     lines.push('SUMMARY:' + summary);
-    lines.push('DESCRIPTION:' + escapeIcsText_(descriptionParts.join(' | ')));
+    if (ev.location) {
+      lines.push('LOCATION:' + escapeIcsText_(ev.location));
+    }
+    const descBody = ev.description
+      ? String(ev.description) + '\n\n' + descriptionParts.join(' | ')
+      : descriptionParts.join(' | ');
+    lines.push('DESCRIPTION:' + escapeIcsText_(descBody));
     lines.push('STATUS:' + (isCancelled ? 'CANCELLED' : 'CONFIRMED'));
     lines.push('TRANSP:' + (isCancelled ? 'TRANSPARENT' : 'OPAQUE'));
     lines.push('SEQUENCE:' + (isCancelled ? '2' : '1'));
@@ -3929,11 +4048,11 @@ function buildAiAgentPrompt(webAppUrl, contributorKey, config) {
     '```json',
     '{"key":"' + contributorKey + '","action":"list_events","payload":{}}',
     '```',
-    '2. **建立虛擬行程**（時間需在允許窗口內）：',
+    '2. **建立虛擬行程**（時間需在允許窗口內；`location`、`description`、`is_all_day` 為選填）：',
     '```json',
-    '{"key":"' + contributorKey + '","action":"create_event","payload":{"title":"會議標題","start_iso":"2026-12-15T14:00:00+08:00","end_iso":"2026-12-15T15:00:00+08:00"}}',
+    '{"key":"' + contributorKey + '","action":"create_event","payload":{"title":"會議標題","start_iso":"2026-12-15T14:00:00+08:00","end_iso":"2026-12-15T15:00:00+08:00","location":"地點或會議連結","description":"備註與議程","is_all_day":false}}',
     '```',
-    '3. **調整／改期虛擬行程**（必須帶既有 `event_id`）：',
+    '3. **調整／改期虛擬行程**（必須帶既有 `event_id`；未傳的 `title`、`location`、`description` 會自動沿用原值）：',
     '```json',
     '{"key":"' + contributorKey + '","action":"reschedule_event","payload":{"event_id":"vevt_xxx","title":"新標題","start_iso":"2026-12-16T10:00:00+08:00","end_iso":"2026-12-16T11:00:00+08:00"}}',
     '```'
@@ -3949,6 +4068,7 @@ function buildAiAgentPrompt(webAppUrl, contributorKey, config) {
   lines.push('');
   lines.push('## 排程工作守則');
   lines.push('- 只有在我明確要求排程或調整時才寫入，不要自行新增未經確認的行程；標題或時間不明確時，先問我再動手。');
+  lines.push('- 系統支援 `title`、`start_iso`、`end_iso`、`location`（地點）、`description`（備註）、`is_all_day`（全天活動）；基於寄信資安防護，不支援自動寄發邀請人（`guests`）。');
   lines.push('- 建立前先呼叫 `list_events` 查重（檢查空檔與衝突時僅以 `status === "active"` 為準，忽略 `status === "superseded"` 的 `[已取消]` 留痕紀錄）。');
   lines.push('- 建立或調整完成後，再呼叫 `list_events` 驗證結果，並回報標題、起訖時間與 `event_id`。');
   lines.push('- `event_id` 開頭為 `src_` 或 `ext_` 的是唯讀原始日曆，嚴禁嘗試修改或刪除。');

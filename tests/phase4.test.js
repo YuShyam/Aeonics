@@ -25,6 +25,8 @@ function createMockCalendar(id, name, initialEvents = []) {
     getEndTime: () => new Date(rec.end),
     isAllDayEvent: () => Boolean(rec.allDay),
     isRecurringEvent: () => Boolean(rec.isRecurring),
+    getLocation: () => rec.location || '',
+    getDescription: () => rec.description || '',
     getColor: () => rec.color || '',
     setTitle: (t) => {
       rec.title = t;
@@ -32,6 +34,17 @@ function createMockCalendar(id, name, initialEvents = []) {
     setTime: (s, e) => {
       rec.start = new Date(s);
       rec.end = new Date(e);
+    },
+    setAllDayDates: (s, e) => {
+      rec.allDay = true;
+      rec.start = new Date(s);
+      rec.end = new Date(e);
+    },
+    setLocation: (loc) => {
+      rec.location = String(loc || '');
+    },
+    setDescription: (desc) => {
+      rec.description = String(desc || '');
     },
     setColor: (c) => {
       rec.color = c;
@@ -50,6 +63,8 @@ function createMockCalendar(id, name, initialEvents = []) {
       end: new Date(item.end),
       allDay: Boolean(item.allDay),
       isRecurring: Boolean(item.isRecurring),
+      location: item.location || '',
+      description: item.description || '',
       color: '',
     });
   }
@@ -74,7 +89,7 @@ function createMockCalendar(id, name, initialEvents = []) {
       const rec = store.get(eid);
       return rec ? makeEventObj(rec) : null;
     },
-    createEvent: (title, start, end) => {
+    createEvent: (title, start, end, opts = {}) => {
       const eid = `z_evt_${++seq}`;
       const rec = {
         id: eid,
@@ -82,6 +97,23 @@ function createMockCalendar(id, name, initialEvents = []) {
         start: new Date(start),
         end: new Date(end),
         allDay: false,
+        location: opts.location || '',
+        description: opts.description || '',
+        color: '',
+      };
+      store.set(eid, rec);
+      return makeEventObj(rec);
+    },
+    createAllDayEvent: (title, start, end, opts = {}) => {
+      const eid = `z_evt_${++seq}`;
+      const rec = {
+        id: eid,
+        title,
+        start: new Date(start),
+        end: new Date(end),
+        allDay: true,
+        location: opts.location || '',
+        description: opts.description || '',
         color: '',
       };
       store.set(eid, rec);
@@ -231,10 +263,10 @@ describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日�
     const futureEnd = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000 + 3600000).toISOString();
 
     const nowIso = new Date().toISOString();
-    vSheet.getRange(2, 1, 3, 12).setValues([
-      ['vevt_old_1', '', 'active', '十天前過期行程', oldStart, oldEnd, '#1A73E8', false, 'Bot', nowIso, nowIso, 'z_1'],
-      ['vevt_del_1', '', 'deleted', '未來但已刪除', futureStart, futureEnd, '#1A73E8', false, 'Bot', nowIso, nowIso, ''],
-      ['vevt_keep_1', '', 'active', '兩天後有效行程', futureStart, futureEnd, '#1A73E8', false, 'Bot', nowIso, nowIso, 'z_2'],
+    vSheet.getRange(2, 1, 3, 15).setValues([
+      ['vevt_old_1', '', 'active', '十天前過期行程', oldStart, oldEnd, '#1A73E8', false, 'Bot', nowIso, nowIso, 'z_1', '', '', false],
+      ['vevt_del_1', '', 'deleted', '未來但已刪除', futureStart, futureEnd, '#1A73E8', false, 'Bot', nowIso, nowIso, '', '', '', false],
+      ['vevt_keep_1', '', 'active', '兩天後有效行程', futureStart, futureEnd, '#1A73E8', false, 'Bot', nowIso, nowIso, 'z_2', '', '', false],
     ]);
 
     const res = api.archiveExpiredVirtualEvents();
@@ -246,7 +278,7 @@ describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日�
     assert.equal(vSheet.getRange(2, 1, 1, 1).getValues()[0][0], 'vevt_keep_1');
 
     assert.equal(aSheet.getLastRow(), 3); // header + 2 archived rows
-    const archivedIds = aSheet.getRange(2, 1, 2, 12).getValues().map((r) => r[0]);
+    const archivedIds = aSheet.getRange(2, 1, 2, 15).getValues().map((r) => r[0]);
     assert.deepEqual(archivedIds, ['vevt_old_1', 'vevt_del_1']);
     assert.equal(aSheet.getRange(2, 12, 1, 1).getValues()[0][0], 'z_1');
   });
@@ -314,16 +346,21 @@ describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日�
     assert.equal(rot2.archive_sheet, 'Audit_Log_Archive_002');
   });
 
-  it('setupStep1_Init 與 initializeGateway 應冪等安裝每日排程並相容舊版 11 欄工作表補齊第 12 欄', () => {
-    // 清除測試前建好的第 12 欄標題，模擬從舊版升級
+  it('setupStep1_Init 與 initializeGateway 應冪等安裝每日排程並相容舊版 11 欄工作表補齊第 12~15 欄', () => {
+    // 清除測試前建好的第 12~15 欄標題，模擬從舊版升級
     const vSheet = env.spreadsheet.getSheetByName(api.SHEET_NAMES.VIRTUAL_EVENTS);
-    vSheet.getRange(1, 12, 1, 1).setValue('');
+    vSheet.getRange(1, 12, 1, 4).setValues([['', '', '', '']]);
     vSheet.getRange(2, 1, 1, 11).setValues([
       ['vevt_legacy_1', '', 'active', '舊版行程', '2026-12-20T01:00:00Z', '2026-12-20T02:00:00Z', '#1A73E8', false, 'Owner', '2026-12-13T00:00:00Z', '2026-12-13T00:00:00Z'],
     ]);
 
     const s1 = api.setupStep1_Init('mock-spreadsheet-id-001');
-    assert.equal(vSheet.getRange(1, 12, 1, 1).getValues()[0][0], 'mirror_event_id');
+    assert.deepEqual(vSheet.getRange(1, 12, 1, 4).getValues()[0], [
+      'mirror_event_id',
+      'location',
+      'description',
+      'is_all_day',
+    ]);
     assert.equal(vSheet.getRange(2, 1, 1, 1).getValues()[0][0], 'vevt_legacy_1');
     assert.equal(s1.dailyTrigger.installed, true);
 
@@ -654,5 +691,67 @@ describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日�
     assert.equal(blockDel.ok, false);
     assert.equal(blockDel.blocked_recurring, true);
     assert.ok(sharedC.getEventById('rec_weekly_standup'));
+  });
+
+  it('應完整支援原生 location、description 與 is_all_day（Sheet、Google 日曆雙向同步、.ics 與改期保留）', () => {
+    const start = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
+    const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+    const movedStart = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+    const movedEnd = new Date(movedStart.getTime() + 24 * 60 * 60 * 1000);
+
+    const syncCal = createMockCalendar('cal_sync_rich', 'Rich_C');
+    env.calendars.set('cal_sync_rich', syncCal);
+    api.updateSystemConfig({ mirror_calendar_id: 'cal_sync_rich' }, 'Owner_Test');
+
+    const roKey = api.createAccessKey('ICS_Reader', api.ROLES.READONLY, '').key.raw_key;
+
+    // 1. 建立含地點、備註與全天旗標的行程
+    const created = api.createVirtualEvent(
+      {
+        title: '台中出差參訪',
+        start_iso: start.toISOString(),
+        end_iso: end.toISOString(),
+        location: '台中市西屯區台灣大道三段 99 號',
+        description: '攜帶簡報筆與名片',
+        is_all_day: true,
+      },
+      'AI_Bot'
+    );
+    assert.equal(created.ok, true);
+    assert.equal(created.event.location, '台中市西屯區台灣大道三段 99 號');
+    assert.equal(created.event.description, '攜帶簡報筆與名片');
+    assert.equal(created.event.is_all_day, true);
+
+    const zEvt = syncCal.getEventById(created.event.mirror_event_id);
+    assert.equal(zEvt.getLocation(), '台中市西屯區台灣大道三段 99 號');
+    assert.equal(zEvt.getDescription(), '攜帶簡報筆與名片');
+    assert.equal(zEvt.isAllDayEvent(), true);
+
+    // 2. 僅拖曳改時間，不傳 location/description/is_all_day，應自動沿用原值
+    const moved = api.rescheduleVirtualEvent(
+      {
+        event_id: created.event.event_id,
+        start_iso: movedStart.toISOString(),
+        end_iso: movedEnd.toISOString(),
+      },
+      'WebUI'
+    );
+    assert.equal(moved.ok, true);
+    assert.equal(moved.event.location, '台中市西屯區台灣大道三段 99 號');
+    assert.equal(moved.event.description, '攜帶簡報筆與名片');
+    assert.equal(moved.event.is_all_day, true);
+
+    // 3. 在 Google 日曆上修改地點與備註，拉取同步回試算表
+    zEvt.setLocation('高鐵台中站 2 號出口');
+    zEvt.setDescription('已改約高鐵站見面');
+    const pullRes = api.syncMirrorChangesFromCalendar(api.getSystemConfig(true), true);
+    assert.equal(pullRes.ok, true);
+    assert.equal(pullRes.updated, 1);
+
+    // 4. 匯出 .ics 應包含 LOCATION、DESCRIPTION 與 DTSTART;VALUE=DATE
+    const icsOut = api.doGet({ parameter: { format: 'ics', key: roKey } }).getContent();
+    assert.ok(icsOut.includes('LOCATION:高鐵台中站 2 號出口'));
+    assert.ok(icsOut.includes('DESCRIPTION:已改約高鐵站見面'));
+    assert.ok(icsOut.includes('DTSTART;VALUE=DATE:'));
   });
 });

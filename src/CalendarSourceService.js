@@ -82,9 +82,18 @@ function parseExternalIcsEvents(icsText, windowStart, windowEnd, sourceLabel) {
 
     let uid = '';
     let summary = '';
+    let location = '';
+    let description = '';
     let dtStartRaw = '';
     let dtEndRaw = '';
     let status = '';
+
+    const unescapeIcsField = (s) =>
+      String(s || '')
+        .replace(/\\n/gi, '\n')
+        .replace(/\\,/g, ',')
+        .replace(/\\;/g, ';')
+        .replace(/\\\\/g, '\\');
 
     for (let j = 0; j < lines.length; j++) {
       const line = lines[j];
@@ -98,11 +107,11 @@ function parseExternalIcsEvents(icsText, windowStart, windowEnd, sourceLabel) {
       if (keyPart === 'UID') {
         uid = valPart;
       } else if (keyPart === 'SUMMARY' || keyPart.indexOf('SUMMARY;') === 0) {
-        summary = valPart
-          .replace(/\\n/gi, ' ')
-          .replace(/\\,/g, ',')
-          .replace(/\\;/g, ';')
-          .replace(/\\\\/g, '\\');
+        summary = unescapeIcsField(valPart).replace(/\n/g, ' ');
+      } else if (keyPart === 'LOCATION' || keyPart.indexOf('LOCATION;') === 0) {
+        location = unescapeIcsField(valPart).replace(/\n/g, ' ');
+      } else if (keyPart === 'DESCRIPTION' || keyPart.indexOf('DESCRIPTION;') === 0) {
+        description = unescapeIcsField(valPart);
       } else if (keyPart === 'DTSTART' || keyPart.indexOf('DTSTART;') === 0) {
         dtStartRaw = valPart;
       } else if (keyPart === 'DTEND' || keyPart.indexOf('DTEND;') === 0) {
@@ -136,6 +145,8 @@ function parseExternalIcsEvents(icsText, windowStart, windowEnd, sourceLabel) {
       readonly: true,
       status: EVENT_STATUS.ACTIVE,
       title: summary || '(無標題)',
+      location: location,
+      description: description,
       start_iso: startParsed.iso,
       end_iso: endParsed.iso,
       is_all_day: startParsed.isAllDay,
@@ -202,6 +213,8 @@ function fetchReadOnlySourceEvents(forceRefresh) {
           readonly: true,
           status: EVENT_STATUS.ACTIVE,
           title: ev.getTitle() || '(無標題)',
+          location: typeof ev.getLocation === 'function' ? String(ev.getLocation() || '') : '',
+          description: typeof ev.getDescription === 'function' ? String(ev.getDescription() || '') : '',
           start_iso: ev.getStartTime().toISOString(),
           end_iso: ev.getEndTime().toISOString(),
           is_all_day: Boolean(ev.isAllDayEvent()),
@@ -232,6 +245,8 @@ function fetchReadOnlySourceEvents(forceRefresh) {
               is_recurring: true,
               status: EVENT_STATUS.ACTIVE,
               title: ev.getTitle() || '(無標題)',
+              location: typeof ev.getLocation === 'function' ? String(ev.getLocation() || '') : '',
+              description: typeof ev.getDescription === 'function' ? String(ev.getDescription() || '') : '',
               start_iso: ev.getStartTime().toISOString(),
               end_iso: ev.getEndTime().toISOString(),
               is_all_day: Boolean(ev.isAllDayEvent()),

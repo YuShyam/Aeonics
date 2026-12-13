@@ -84,16 +84,16 @@ flowchart LR
 
 ### 4.3 五張 Google Sheet 分頁
 
-1. **`Virtual_Events`**（12 欄）
-   * `event_id`, `parent_event_id`, `status` (`active` / `superseded` / `deleted`), `title`, `start_iso`, `end_iso`, `color`, `notify_enabled`, `created_by_key`, `created_at`, `updated_at`, `mirror_event_id`
+1. **`Virtual_Events`**（15 欄）
+   * `event_id`, `parent_event_id`, `status` (`active` / `superseded` / `deleted`), `title`, `start_iso`, `end_iso`, `color`, `notify_enabled`, `created_by_key`, `created_at`, `updated_at`, `mirror_event_id`, `location`, `description`, `is_all_day`
 2. **`Audit_Log`**（同步落盤，不暫存；敏感字元與 `vcg_*` 金鑰強制去敏，表頭防公式注入）
    * `log_id`, `timestamp`, `actor_key_name`, `action_type` (`CREATE`, `AUTO_RESCHEDULE`, `DIRECT_UPDATE`, `DEDUP_BLOCKED`, `RANGE_REJECTED`, `OWNER_DELETE`, `DIRECT_DELETE`, `DAILY_ARCHIVE`, `AUTH_FAILED`, `LOCK_TIMEOUT`, `CONFIG_UPDATED`, `KEY_CREATED`, `KEY_REVOKED`, `MIRROR_SYNC_ERROR`, `MIRROR_PULL_CREATE`, `MIRROR_PULL_UPDATE`, `MIRROR_PULL_DELETE`), `target_event_id`, `before_snapshot`, `after_snapshot`, `result_status`, `remark`
 3. **`Access_Keys`**
    * `key_name`, `key_hash`（HMAC-SHA-512(pepper, key)，128 hex，不存明文）, `key_prefix`（前 11 碼供辨識）, `role` (`readonly` / `contributor` / `owner`), `is_active`, `expires_at`, `created_at`
 4. **`System_Config`**（12 項設定）
    * `selected_calendar_ids`, `external_ics_urls`, `read_past_days`, `read_future_days`, `write_past_days`, `write_future_days`, `mutation_mode`, `allow_post_query_key` (預設 `false`), `timezone`, `audit_max_rows` (預設 20,000), `audit_keep_rows` (預設 5,000), `mirror_calendar_id` (選配 Z 雙向同步目標 ID，預設空字串)
-5. **`Archived_Events`**（12 欄）
-   * 欄位與 `Virtual_Events` 相同（含 `mirror_event_id`），供 Phase 4 每日歸檔搬移過期與已刪除行程。
+5. **`Archived_Events`**（15 欄）
+   * 欄位與 `Virtual_Events` 相同（含 `mirror_event_id`、`location`、`description`、`is_all_day`），供 Phase 4 每日歸檔搬移過期與已刪除行程。
 
 ---
 
