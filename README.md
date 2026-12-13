@@ -1,4 +1,4 @@
-# Aeonics — The Safe Calendar Sandbox & ICS Engine for AI | 零伺服器、防誤刪的 AI 安全日曆中樞
+# Aeonics — The Safe Calendar Sandbox & ICS Engine for AI | 讓 AI 幫你排程，但絕不碰原本的日曆
 
 **English** | [繁體中文](README.zh-TW.md)
 
@@ -26,8 +26,33 @@ Giving an AI agent direct OAuth access to Google Calendar opens your entire cale
 | **Calendar apps** (Rainlendar, Apple Calendar, Google Calendar) | `GET ?format=ics` | Read-only `.ics` feed (RFC 5545 restricts `.ics` subscriptions to one-way `GET`) | Ready (Phase 2) |
 | **AI Agents & scripts** (Claude, GPT, Gemini, n8n, MCP) | `POST` JSON API | Read and write virtual events within configured windows | Ready (Phase 2) |
 | **Humans** | Web UI (`HtmlService`) | FullCalendar v6 view to inspect, drag-to-reschedule, and manage keys/settings | Ready (Phase 3) |
+| **Humans (Mobile/Google Cal)** | Optional Z-Mirror (`CalendarApp`) | One-way push of Virtual Events (`V`) into a dedicated secondary Google Calendar (`Z`) | Ready (Optional) |
 
-> Note on Google Calendar `.ics` subscriptions: Google refreshes external `.ics` URLs slowly (often every 12–24 hours). Rainlendar lets you poll every 15 minutes. For instant human checks and edits, use the Phase 3 Web UI—or the planned secondary-calendar mirror in our roadmap.
+> **Why Optional Z-Calendar Mirror (`A + B + C -> V -> Z`)?** Google Calendar refreshes external `.ics` subscriptions slowly (every 12–24 hours). Instead of WebDAV or granting AI write access to your primary calendars (`A/B/C`), Aeonics can optionally mirror `Virtual_Events` (`V`) one-way into a dedicated secondary Google Calendar (`Z`) via native `CalendarApp` (`appsscript.mirror.json` with `calendar` scope). `Z` is automatically skipped during source reads so events are never duplicated.
+
+```
+[Source Calendars (Read-Only)]
+  A: Primary / Shared Google Calendars (calendar.readonly)
+  B: External HTTPS .ics (Outlook / iCloud / Company)
+  C: Holiday / Team Shared Calendars
+          │  (Read-only aggregation + 4-quadrant window filter)
+          ▼
+[V: Aeonics Virtual Sandbox (Google Sheets)] ◄── AI Agents (POST JSON) & Web UI
+          │
+          ├──► .ics Feed (?format=ics&key=...) ──► Rainlendar / Apple Calendar / Thunderbird
+          │
+          └──► [Optional One-Way Mirror] ──────► Z: Dedicated Google Calendar (Aeonics_Sandbox)
+                 (Native CalendarApp API)             Instant mobile sync; skipped when reading A+B+C
+```
+
+```mermaid
+flowchart LR
+    A["A/B/C Source Calendars<br/>(Google + HTTPS .ics, Read-Only)"] -->|Read-Only Aggregation| V["V: Virtual_Events<br/>(Google Sheets Sandbox)"]
+    AI["AI Agents / Bots"] -->|POST JSON + Key| V
+    UI["Web UI<br/>(FullCalendar v6)"] -->|Inspect / Drag| V
+    V -->|.ics Subscription Feed| ICS["Rainlendar / Calendar Apps"]
+    V -.->|"Optional 1-Way Mirror<br/>(Native CalendarApp, Not WebDAV)"| Z["Z: Dedicated Secondary Google Calendar<br/>(Auto-skipped on Source Read)"]
+```
 
 ## Project Structure
 
@@ -35,10 +60,11 @@ Giving an AI agent direct OAuth access to Google Calendar opens your entire cale
 Aeonics/
 ├── .github/
 │   └── FUNDING.yml               # GitHub Sponsors / Ko-fi config
-├── dist-gas/                     # Ready-to-paste 2-file GAS bundle
+├── dist-gas/                     # Ready-to-paste GAS bundle
 │   ├── Aeonics_AllInOne.gs       # Paste into Code.gs
 │   ├── WebUI.html                # Paste into WebUI.html
-│   └── appsscript.json           # Minimal calendar.readonly OAuth manifest
+│   ├── appsscript.json           # Default minimal calendar.readonly OAuth manifest
+│   └── appsscript.mirror.json    # Optional manifest with calendar scope for Z-mirror
 ├── docs/
 │   └── SPEC.md                   # System architecture and field spec
 ├── scripts/
@@ -52,18 +78,21 @@ Aeonics/
 │   ├── ConfigService.js          # System_Config read/write, window & SSRF validation
 │   ├── AuditService.js           # Synchronous Audit_Log writer with key redaction
 │   ├── AuthService.js            # 256-bit key gen, HMAC-SHA-512, constant-time verify
-│   ├── CalendarSourceService.js  # Google Calendar + HTTPS .ics read-only aggregation
+│   ├── CalendarSourceService.js  # Google Calendar + HTTPS .ics read-only aggregation (skips Z-mirror)
+│   ├── MirrorService.js          # Optional one-way V -> Z Google Calendar mirror (Fail-Soft)
 │   ├── EventEngine.js            # Window guard, dedup, overbooking, tombstone/direct edit
+│   ├── ArchiverService.js        # Phase 4 daily archiver & Audit_Log row-count rotation
 │   ├── IcsBuilder.js             # RFC 5545 .ics builder (CANCELLED status, folding, escaping)
 │   ├── GatewayApi.js             # Web App entry points (doGet / doPost)
-│   ├── SetupHelper.js            # init() + one-click AI prompt & calendar listing helpers
+│   ├── SetupHelper.js            # init() + daily trigger + one-click AI prompt & calendar listing helpers
 │   ├── WebAppController.js       # Server-side RPC bridge + first-run web wizard
 │   └── WebUI.html                # FullCalendar v6 frontend (wizard, calendar & Owner console)
 ├── tests/
 │   ├── gasMock.js                # Local Node.js mock for GAS services
 │   ├── phase1.test.js            # Storage, config, audit, and auth tests
 │   ├── phase2.test.js            # Engine, aggregation, ICS, and RBAC API tests
-│   └── phase3.test.js            # Web UI RPC, first-run wizard, and security checks
+│   ├── phase3.test.js            # Web UI RPC, first-run wizard, and security checks
+│   └── phase4.test.js            # V -> Z one-way mirror, Fail-Soft logging, and Phase 4 archiver tests
 ├── LICENSE                       # GNU AGPL-3.0
 ├── .clasp.json.example
 └── .gitignore
@@ -142,7 +171,7 @@ GET https://script.google.com/macros/s/<DEPLOY_ID>/exec?format=ics&key=<readonly
 Requires Node.js (uses built-in `node:test`, zero npm dependencies):
 
 ```powershell
-node --test tests/phase1.test.js tests/phase2.test.js tests/phase3.test.js
+node --test tests/phase1.test.js tests/phase2.test.js tests/phase3.test.js tests/phase4.test.js
 ```
 
 ## Roadmap
@@ -150,8 +179,8 @@ node --test tests/phase1.test.js tests/phase2.test.js tests/phase3.test.js
 * [x] **Phase 1**: Sheet schema, `System_Config`, synchronous `Audit_Log`, HMAC-SHA-512 + Pepper auth, `onEdit` cache invalidation.
 * [x] **Phase 2**: 4-quadrant time windows, switchable tombstone/direct mode, cross-platform read-only aggregation, `.ics` export, JSON API.
 * [x] **Phase 3**: FullCalendar v6 Web UI with optimistic updates, drag-to-reschedule, and Owner settings panel.
-* [ ] **Phase 4**: Daily archiving trigger, `Audit_Log` row-count rotation, and concurrency/edge-case hardening.
-* [ ] **Optional Advanced Mode**: One-way mirror of `Virtual_Events` into a dedicated secondary Google Calendar (e.g., `Aeonics_Sandbox`) for instant mobile sync without touching primary calendars; plus optional CalDAV support for self-hosted OCI deployments.
+* [x] **Phase 4**: Daily archiving trigger (`ArchiverService`), `Audit_Log` row-count rotation, and backward-compatible schema upgrades.
+* [x] **Optional Z-Calendar Mirror**: One-way push of `Virtual_Events` (`V`) into a dedicated secondary Google Calendar (`Z`) via `MirrorService` + `appsscript.mirror.json`, auto-skipped during source aggregation (plus planned CalDAV support for future self-hosted OCI deployments).
 
 ## License & Support
 

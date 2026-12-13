@@ -48,6 +48,19 @@ class MockRange {
   setValue(value) {
     return this.setValues([[value]]);
   }
+
+  clearContent() {
+    for (let r = 0; r < this.numRows; r++) {
+      const rowIdx = this.startRow - 1 + r;
+      if (!this.sheet._rows[rowIdx]) {
+        continue;
+      }
+      for (let c = 0; c < this.numCols; c++) {
+        this.sheet._rows[rowIdx][this.startCol - 1 + c] = '';
+      }
+    }
+    return this;
+  }
 }
 
 class MockSheet {
@@ -62,7 +75,13 @@ class MockSheet {
   }
 
   getLastRow() {
-    return this._rows.length;
+    for (let i = this._rows.length - 1; i >= 0; i--) {
+      const row = this._rows[i];
+      if (row && row.some((cell) => cell !== '' && cell !== undefined && cell !== null)) {
+        return i + 1;
+      }
+    }
+    return 0;
   }
 
   setFrozenRows(n) {
@@ -92,6 +111,10 @@ class MockSpreadsheet {
     const sheet = new MockSheet(name);
     this._sheets.set(name, sheet);
     return sheet;
+  }
+
+  getSheets() {
+    return Array.from(this._sheets.values());
   }
 }
 
@@ -245,6 +268,21 @@ function installGasMocks() {
             },
           };
         },
+        timeBased() {
+          return {
+            everyDays() {
+              return {
+                atHour() {
+                  return {
+                    create() {
+                      triggers.push(fnName);
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
       };
     },
   };
@@ -256,6 +294,9 @@ function installGasMocks() {
   };
 
   globalThis.CalendarApp = {
+    EventColor: {
+      GRAY: '8',
+    },
     getCalendarById(id) {
       return calendars.get(id) || null;
     },
@@ -372,7 +413,9 @@ function loadPhase1Modules() {
     '../src/ConfigService.js',
     '../src/AuthService.js',
     '../src/CalendarSourceService.js',
+    '../src/MirrorService.js',
     '../src/EventEngine.js',
+    '../src/ArchiverService.js',
     '../src/IcsBuilder.js',
     '../src/GatewayApi.js',
     '../src/SetupHelper.js',

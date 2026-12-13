@@ -1,6 +1,6 @@
-# Aeonics — 系統架構與技術規格書 (v2.2)
+# Aeonics — 系統架構與技術規格書 (v1.0)
 
-> 本文件記錄 **Aeonics（The Safe Calendar Sandbox & ICS Engine for AI）** 的實際系統設計、資料表欄位、四象限時間窗口、金鑰資安與各階段規格。
+> 本文件記錄 **Aeonics（讓 AI 幫你排程，但絕不碰原本的日曆 | The Safe Calendar Sandbox & ICS Engine for AI）** 的實際系統設計、資料表欄位、四象限時間窗口、可選副日曆單向鏡像、金鑰資安與各階段規格。
 
 ---
 
@@ -22,6 +22,33 @@ Aeonics 的做法是在中間加一層 Google Apps Script（GAS）閘道：所�
 | **日曆軟體**（Rainlendar、Apple/Google 日曆） | `GET ?format=ics&key=...` | **純唯讀**。RFC 5545 訂閱端只會發 `GET`，因此只接受 `readonly` 金鑰 |
 | **AI Agent / 腳本**（Claude、GPT、n8n、MCP） | `POST`（JSON Body 帶 `key`） | 依權限讀取混合視圖、在允許窗口內新增或調整虛擬行程 |
 | **人類使用者** | Web UI（`HtmlService` + FullCalendar v6） | 檢視混合行程、點選或拖曳調整、管理系統設定與金鑰（Phase 3） |
+| **人類使用者（手機秒同步）** | 選配 Z 日曆單向鏡像（`CalendarApp`） | 把虛擬行程 `V` 單向鏡像到獨立副日曆 `Z`（使用原生 Google Calendar API，非 WebDAV） |
+
+### 2.1 資料流架構：`A + B + C -> V -> Z`
+
+```
+[唯讀來源日曆群]
+  A：個人 Google 主日曆 / 共用日曆（calendar.readonly）
+  B：外部 HTTPS .ics（Outlook / iCloud / 公司行事曆）
+  C：節慶 / 團隊共用日曆
+          │  唯讀聚合 + 四象限時間窗口過濾（自動排除 Z 鏡像日曆防重複）
+          ▼
+[V：Aeonics 虛擬日曆層（Google Sheet：Virtual_Events）] ◄── AI Agent (POST JSON) / Web UI
+          │
+          ├──► .ics 訂閱端點（GET ?format=ics&key=...）──► Rainlendar / Apple / Thunderbird
+          │
+          └──► [選配單向鏡像] ──► Z：獨立副日曆（例：Aeonics_Sandbox，Google 原生 API）
+                 （需 appsscript.mirror.json）    手機秒級同步，原日曆 A/B/C 依然零異動
+```
+
+```mermaid
+flowchart LR
+    A["A/B/C 原始日曆群<br/>(Google + HTTPS .ics 唯讀)"] -->|唯讀聚合| V["V: Virtual_Events<br/>(Google Sheet 安全沙盒)"]
+    AI["AI Agent / 自動化腳本"] -->|POST JSON + 金鑰| V
+    UI["Web UI (FullCalendar v6)"] -->|檢視 / 拖曳改期| V
+    V -->|.ics 唯讀訂閱| ICS["Rainlendar / 日曆軟體"]
+    V -.->|"選配單向鏡像<br/>(原生 CalendarApp，非 WebDAV)"| Z["Z: 專屬 Google 副日曆<br/>(讀取來源時自動略過)"]
+```
 
 ---
 
@@ -58,16 +85,16 @@ Aeonics 的做法是在中間加一層 Google Apps Script（GAS）閘道：所�
 
 ### 4.3 五張 Google Sheet 分頁
 
-1. **`Virtual_Events`**
-   * `event_id`, `parent_event_id`, `status` (`active` / `superseded` / `deleted`), `title`, `start_iso`, `end_iso`, `color`, `notify_enabled`, `created_by_key`, `created_at`, `updated_at`
+1. **`Virtual_Events`**（12 欄）
+   * `event_id`, `parent_event_id`, `status` (`active` / `superseded` / `deleted`), `title`, `start_iso`, `end_iso`, `color`, `notify_enabled`, `created_by_key`, `created_at`, `updated_at`, `mirror_event_id`
 2. **`Audit_Log`**（同步落盤，不暫存；敏感字元與 `vcg_*` 金鑰強制去敏，表頭防公式注入）
-   * `log_id`, `timestamp`, `actor_key_name`, `action_type` (`CREATE`, `AUTO_RESCHEDULE`, `DIRECT_UPDATE`, `DEDUP_BLOCKED`, `RANGE_REJECTED`, `OWNER_DELETE`, `DIRECT_DELETE`, `DAILY_ARCHIVE`, `AUTH_FAILED`, `LOCK_TIMEOUT`, `CONFIG_UPDATED`, `KEY_CREATED`, `KEY_REVOKED`), `target_event_id`, `before_snapshot`, `after_snapshot`, `result_status`, `remark`
+   * `log_id`, `timestamp`, `actor_key_name`, `action_type` (`CREATE`, `AUTO_RESCHEDULE`, `DIRECT_UPDATE`, `DEDUP_BLOCKED`, `RANGE_REJECTED`, `OWNER_DELETE`, `DIRECT_DELETE`, `DAILY_ARCHIVE`, `AUTH_FAILED`, `LOCK_TIMEOUT`, `CONFIG_UPDATED`, `KEY_CREATED`, `KEY_REVOKED`, `MIRROR_SYNC_ERROR`), `target_event_id`, `before_snapshot`, `after_snapshot`, `result_status`, `remark`
 3. **`Access_Keys`**
    * `key_name`, `key_hash`（HMAC-SHA-512(pepper, key)，128 hex，不存明文）, `key_prefix`（前 11 碼供辨識）, `role` (`readonly` / `contributor` / `owner`), `is_active`, `expires_at`, `created_at`
-4. **`System_Config`**
-   * `selected_calendar_ids`, `external_ics_urls`, `read_past_days`, `read_future_days`, `write_past_days`, `write_future_days`, `mutation_mode`, `timezone`, `audit_max_rows` (預設 20,000), `audit_keep_rows` (預設 5,000)
-5. **`Archived_Events`**
-   * 欄位與 `Virtual_Events` 相同，供 Phase 4 每日歸檔搬移過期行程。
+4. **`System_Config`**（11 項設定）
+   * `selected_calendar_ids`, `external_ics_urls`, `read_past_days`, `read_future_days`, `write_past_days`, `write_future_days`, `mutation_mode`, `timezone`, `audit_max_rows` (預設 20,000), `audit_keep_rows` (預設 5,000), `mirror_calendar_id` (選配 Z 鏡像目標 ID，預設空字串)
+5. **`Archived_Events`**（12 欄）
+   * 欄位與 `Virtual_Events` 相同（含 `mirror_event_id`），供 Phase 4 每日歸檔搬移過期與已刪除行程。
 
 ---
 
@@ -98,7 +125,7 @@ Aeonics 的做法是在中間加一層 Google Apps Script（GAS）閘道：所�
 * **Phase 1（已完成）**：5 張工作表初始化、`System_Config` 白名單與四象限檢核、同步 `Audit_Log` 與去敏、HMAC-SHA-512 + Pepper 驗證、`onEdit` 即時清快取。
 * **Phase 2（已完成）**：Google Calendar + HTTPS `.ics` 跨平台聚合、四象限防呆引擎（去重、Overbooking、雙修改模式）、RFC 5545 `.ics` 產生器、`doGet` / `doPost` 入口。
 * **Phase 3（已完成）**：FullCalendar v6 Web UI（`WebUI.html` + `WebAppController.js`，支援月/週/日/清單視圖、拖曳樂觀更新與失敗回滾、Owner 日曆勾選與金鑰管理面板，全程使用原生 `<dialog>`、SRI 雜湊與無 `innerHTML` 寫法防 XSS）。
-* **Phase 4（待實作）**：每日定時歸檔過期事件、`Audit_Log` 超過 20,000 列自動輪替至 `Audit_Log_Archive_NNN`（保留最新 5,000 列）、併發壓測。
-* **進階選配路線圖**：
-  1. **專屬副日曆單向鏡像（需 `calendar` scope，選配）**：把 `Virtual_Events` 單向同步到個人帳號下的獨立副日曆（例 `Aeonics_Sandbox`），保留主日曆不動又能讓手機 Google Calendar App 秒級同步。
-  2. **OCI 自架託管版（未來商業化評估）**：支援原生 CalDAV 雙向同步給需要免寫程式直接掛載的用戶。
+* **Phase 4（已完成）**：`ArchiverService` 每日凌晨 3 點定時觸發歸檔過期與已刪除行程至 `Archived_Events`、`Audit_Log` 超過 `audit_max_rows`（預設 20,000 列）自動先寫後刪輪替至 `Audit_Log_Archive_NNN`（保留最新 `audit_keep_rows` 列），並相容舊表自動補齊第 12 欄 `mirror_event_id`。
+* **專屬副日曆單向鏡像（已完成，選配）**：`MirrorService` + `appsscript.mirror.json`（`calendar` OAuth scope）。設定 `mirror_calendar_id`（Z 日曆）後，把 `Virtual_Events` 單向同步至個人獨立副日曆（例 `Aeonics_Sandbox`）供手機 Google Calendar App 秒級同步；寫入失敗採 Fail-Soft 記錄 `MIRROR_SYNC_ERROR` 不中斷 Sheet 寫入，且來源聚合自動跳過 Z 日曆防重複。
+* **未來商業化評估**：
+  * **OCI 自架託管版**：支援原生 CalDAV 雙向同步給需要免寫程式直接掛載的用戶。

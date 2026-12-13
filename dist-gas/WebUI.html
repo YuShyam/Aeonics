@@ -613,7 +613,7 @@
   <section id="setupWizardView" class="login-wrap hidden">
     <div class="login-card" style="max-width: 600px;">
       <span class="brand-pill">Aeonics · First-Run Setup</span>
-      <h1>快速開通你的安全日曆中樞</h1>
+      <h1>快速開通 Aeonics — 讓 AI 幫你排程，但絕不碰原本的日曆</h1>
       <p>勾選要整合的唯讀日曆，按一次開通就會自動建立金鑰、`.ics` 訂閱連結與 AI Agent 接入指令。</p>
       <form id="setupWizardForm">
         <div class="field">
@@ -670,6 +670,12 @@
                 <input id="wizardWebAppUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec">
               </div>
             </div>
+            <div class="field" style="margin-top: 14px; margin-bottom: 0;">
+              <label for="wizardMirrorCal">單向鏡像輸出至專屬 Google 副日曆 Z（選填，需用 appsscript.mirror.json）</label>
+              <select id="wizardMirrorCal">
+                <option value="">不啟用（純沙盒，僅透過 Web UI 與 .ics 查看）</option>
+              </select>
+            </div>
           </div>
         </details>
 
@@ -719,7 +725,7 @@
   <section id="loginView" class="login-wrap">
     <div class="login-card">
       <span class="brand-pill">Aeonics</span>
-      <h1>登入日曆中樞</h1>
+      <h1>登入 Aeonics</h1>
       <p>請輸入存取金鑰（readonly / contributor / owner）。金鑰僅保留在記憶體中，關閉分頁即清除。</p>
       <form id="loginForm">
         <div class="field">
@@ -951,6 +957,13 @@
         </select>
       </div>
 
+      <div class="field">
+        <label for="cfgMirrorCal">單向鏡像輸出至專屬 Google 副日曆 Z（選填，手機秒級同步用）</label>
+        <select id="cfgMirrorCal">
+          <option value="">不啟用（純沙盒模式）</option>
+        </select>
+      </div>
+
       <div style="display: flex; justify-content: flex-end; margin-bottom: 18px;">
         <button id="btnSaveAdminConfig" type="button" class="btn btn-primary">儲存系統設定</button>
       </div>
@@ -1009,6 +1022,7 @@
         write_past_days: 0,
         write_future_days: 14,
         mutation_mode: 'append_tombstone',
+        mirror_calendar_id: '',
         timezone: 'Asia/Taipei',
       };
       let rawEventsCache = [];
@@ -1083,6 +1097,26 @@
         return label;
       }
 
+      function renderMirrorCalendarSelect(selectEl, cals, selectedMirrorId) {
+        selectEl.replaceChildren();
+        const noneOpt = document.createElement('option');
+        noneOpt.value = '';
+        noneOpt.textContent = '不啟用（純沙盒，僅透過 Web UI 與 .ics 查看）';
+        selectEl.appendChild(noneOpt);
+
+        if (Array.isArray(cals)) {
+          for (let i = 0; i < cals.length; i++) {
+            const c = cals[i];
+            if (!c.is_owned) continue;
+            const opt = document.createElement('option');
+            opt.value = c.id;
+            opt.textContent = '單向鏡像到：' + c.name;
+            selectEl.appendChild(opt);
+          }
+        }
+        selectEl.value = selectedMirrorId || '';
+      }
+
       function renderWizardCalendars(cals) {
         const listEl = el('wizardCalList');
         listEl.replaceChildren();
@@ -1100,6 +1134,7 @@
           const res = await callServer('check_setup_status', {});
           if (res && res.ok && res.setup_required) {
             renderWizardCalendars(res.calendars || []);
+            renderMirrorCalendarSelect(el('wizardMirrorCal'), res.calendars || [], '');
             if (res.web_app_url && res.web_app_url.indexOf('https://') === 0) {
               el('wizardWebAppUrl').value = res.web_app_url;
               el('wizardAdvanced').open = false;
@@ -1168,6 +1203,7 @@
           '讀取：過去 ' + formatWindowLabel(currentMeta.read_past_days) + ' / 未來 ' + formatWindowLabel(currentMeta.read_future_days),
           '寫入：過去 ' + formatWindowLabel(currentMeta.write_past_days) + ' / 未來 ' + formatWindowLabel(currentMeta.write_future_days),
           '模式：' + currentMeta.mutation_mode,
+          '鏡像副日曆 Z：' + (currentMeta.mirror_calendar_id ? '已啟用' : '未啟用'),
         ];
         for (let i = 0; i < lines.length; i++) {
           const span = document.createElement('span');
@@ -1284,6 +1320,7 @@
           write_past_days: view.write_past_days,
           write_future_days: view.write_future_days,
           mutation_mode: view.mutation_mode,
+          mirror_calendar_id: view.mirror_calendar_id || '',
           timezone: view.timezone,
         };
         updateSidebarSummary();
@@ -1419,6 +1456,7 @@
         el('cfgWritePast').value = String(cfg.write_past_days);
         el('cfgWriteFuture').value = String(cfg.write_future_days);
         el('cfgMutationMode').value = cfg.mutation_mode || 'append_tombstone';
+        renderMirrorCalendarSelect(el('cfgMirrorCal'), cals, cfg.mirror_calendar_id || '');
 
         renderAdminKeysList(res.keys || []);
       }
@@ -1511,6 +1549,7 @@
         const payload = {
           selected_calendar_ids: selectedIds,
           external_ics_urls: extLines,
+          mirror_calendar_id: el('wizardMirrorCal').value,
           read_future_days: Number(el('wizardReadFuture').value),
           write_future_days: Number(el('wizardWriteFuture').value),
           mutation_mode: el('wizardMutationMode').value,
@@ -1670,6 +1709,7 @@
         const patch = {
           selected_calendar_ids: selectedIds,
           external_ics_urls: extLines,
+          mirror_calendar_id: el('cfgMirrorCal').value,
           read_past_days: Number(el('cfgReadPast').value),
           read_future_days: Number(el('cfgReadFuture').value),
           write_past_days: Number(el('cfgWritePast').value),

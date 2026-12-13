@@ -142,6 +142,10 @@ function init(spreadsheetId) {
 function setupStep1_Init(spreadsheetId) {
   const initRes = initializeGateway(spreadsheetId);
   const triggerRes = installOnEditTrigger();
+  const dailyTriggerRes =
+    typeof installDailyMaintenanceTrigger === 'function'
+      ? installDailyMaintenanceTrigger()
+      : { installed: false, alreadyExists: false };
 
   Logger.log('=== Aeonics 步驟 1 初始化完成 ===');
   Logger.log('試算表 ID：%s', initRes.spreadsheetId);
@@ -152,8 +156,12 @@ function setupStep1_Init(spreadsheetId) {
     'onEdit 觸發器：%s',
     triggerRes.installed ? '已安裝' : '已存在（不重複安裝）'
   );
+  Logger.log(
+    '每日歸檔排程：%s',
+    dailyTriggerRes.installed ? '已安裝（每日凌晨 3 點）' : '已存在（不重複安裝）'
+  );
 
-  return { init: initRes, trigger: triggerRes };
+  return { init: initRes, trigger: triggerRes, dailyTrigger: dailyTriggerRes };
 }
 
 /**

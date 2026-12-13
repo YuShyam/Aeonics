@@ -56,6 +56,7 @@ function getAggregatedCalendarView(forceRefresh) {
     write_past_days: config.write_past_days,
     write_future_days: config.write_future_days,
     mutation_mode: config.mutation_mode,
+    mirror_calendar_id: config.mirror_calendar_id || '',
     timezone: config.timezone,
     window_start: sourceRes.window_start,
     window_end: sourceRes.window_end,

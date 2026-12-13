@@ -47,16 +47,17 @@ function rowToVirtualEvent_(row, rowIndex) {
     created_by_key: String(row[8] || '').trim(),
     created_at: String(row[9] || '').trim(),
     updated_at: String(row[10] || '').trim(),
+    mirror_event_id: String(row[11] || '').trim(),
     source_type: 'virtual',
     readonly: false,
   };
 }
 
 /**
- * 將 Virtual Event 物件轉為可寫入 Sheet 的 11 欄陣列（含公式注入消毒）。
+ * 將 Virtual Event 物件轉為可寫入 Sheet 的 12 欄陣列（含公式注入消毒）。
  *
  * @param {Object} ev 事件物件
- * @returns {Array<*>} 11 欄列陣列
+ * @returns {Array<*>} 12 欄列陣列
  */
 function virtualEventToRow_(ev) {
   return [
@@ -71,6 +72,7 @@ function virtualEventToRow_(ev) {
     sanitizeSheetText(ev.created_by_key || ''),
     ev.created_at,
     ev.updated_at,
+    ev.mirror_event_id || '',
   ];
 }
 
@@ -93,6 +95,7 @@ function toPublicVirtualEvent_(ev) {
     created_by_key: ev.created_by_key,
     created_at: ev.created_at,
     updated_at: ev.updated_at,
+    mirror_event_id: ev.mirror_event_id || '',
     source_type: 'virtual',
     readonly: ev.status !== EVENT_STATUS.ACTIVE,
   };
@@ -325,7 +328,16 @@ function createVirtualEvent(input, actorKeyName) {
       created_by_key: actor,
       created_at: nowIso,
       updated_at: nowIso,
+      mirror_event_id: '',
     };
+
+    const mirrorRes =
+      typeof mirrorCreateToCalendar === 'function'
+        ? mirrorCreateToCalendar(newEvent, config)
+        : { skipped: true, mirror_event_id: '' };
+    if (mirrorRes && mirrorRes.mirror_event_id) {
+      newEvent.mirror_event_id = mirrorRes.mirror_event_id;
+    }
 
     const row = virtualEventToRow_(newEvent);
     sheet
@@ -472,6 +484,14 @@ function rescheduleVirtualEvent(input, actorKeyName) {
         updated_at: nowIso,
       });
 
+      const directMirror =
+        typeof mirrorRescheduleOnCalendar === 'function'
+          ? mirrorRescheduleOnCalendar(oldEvent, directUpdated, MUTATION_MODES.DIRECT_WRITE, config)
+          : { skipped: true };
+      if (directMirror && directMirror.mirror_event_id) {
+        directUpdated.mirror_event_id = directMirror.mirror_event_id;
+      }
+
       const directRow = virtualEventToRow_(directUpdated);
       sheet.getRange(oldEvent._rowIndex, 1, 1, directRow.length).setValues([directRow]);
       cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
@@ -520,7 +540,16 @@ function rescheduleVirtualEvent(input, actorKeyName) {
       created_by_key: actor,
       created_at: nowIso,
       updated_at: nowIso,
+      mirror_event_id: '',
     };
+
+    const mirrorMove =
+      typeof mirrorRescheduleOnCalendar === 'function'
+        ? mirrorRescheduleOnCalendar(oldEvent, newEvent, MUTATION_MODES.APPEND_TOMBSTONE, config)
+        : { skipped: true, mirror_event_id: '' };
+    if (mirrorMove && mirrorMove.mirror_event_id) {
+      newEvent.mirror_event_id = mirrorMove.mirror_event_id;
+    }
 
     const oldRow = virtualEventToRow_(supersededEvent);
     const newRow = virtualEventToRow_(newEvent);
@@ -633,6 +662,10 @@ function deleteVirtualEvent(eventId, actorKeyName, actorRole) {
       notify_enabled: false,
       updated_at: nowIso,
     });
+
+    if (typeof mirrorDeleteOnCalendar === 'function') {
+      mirrorDeleteOnCalendar(target, config);
+    }
 
     const row = virtualEventToRow_(deletedEvent);
     sheet.getRange(target._rowIndex, 1, 1, row.length).setValues([row]);

@@ -176,6 +176,11 @@ function validateConfigPatch(patch, currentConfig) {
         };
       }
       sanitized[key] = mode;
+    } else if (key === 'mirror_calendar_id') {
+      if (typeof val !== 'string') {
+        return { valid: false, error: 'mirror_calendar_id 必須為字串。' };
+      }
+      sanitized[key] = val.trim();
     } else if (key === 'timezone') {
       if (typeof val !== 'string' || !TIMEZONE_PATTERN_.test(val.trim())) {
         return { valid: false, error: 'timezone 格式不合法（例：Asia/Taipei）。' };
@@ -299,6 +304,7 @@ function getSystemConfig(forceRefresh) {
   const config = {
     selected_calendar_ids: DEFAULT_CONFIG.selected_calendar_ids.slice(),
     external_ics_urls: DEFAULT_CONFIG.external_ics_urls.slice(),
+    mirror_calendar_id: DEFAULT_CONFIG.mirror_calendar_id,
     read_past_days: DEFAULT_CONFIG.read_past_days,
     read_future_days: DEFAULT_CONFIG.read_future_days,
     write_past_days: DEFAULT_CONFIG.write_past_days,
@@ -457,6 +463,22 @@ function updateSystemConfig(patch, actorKeyName) {
         updatedConfig.read_future_days +
         '）：AI Agent 無法檢查讀取窗口以外的撞期狀況（盲約模式）。'
     );
+  }
+
+  if (updatedConfig.mirror_calendar_id) {
+    if (
+      Array.isArray(updatedConfig.selected_calendar_ids) &&
+      updatedConfig.selected_calendar_ids.indexOf(updatedConfig.mirror_calendar_id) !== -1
+    ) {
+      warnings.push(
+        '鏡像輸出日曆（Z）同時出現在唯讀來源勾選中：系統已自動跳過回讀 Z 日曆，避免行程重複顯示。'
+      );
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'mirror_calendar_id')) {
+      warnings.push(
+        '已啟用單向鏡像至副日曆 Z：請確認 appsscript.json 已使用包含 calendar 寫入權限的版本（dist-gas/appsscript.mirror.json），並建議使用獨立副日曆專門接收 AI 行程。'
+      );
+    }
   }
 
   return buildApiEnvelope(true, 200, {

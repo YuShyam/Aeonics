@@ -39,6 +39,7 @@ const SHEET_HEADERS = Object.freeze({
     'created_by_key',
     'created_at',
     'updated_at',
+    'mirror_event_id',
   ],
   [SHEET_NAMES.AUDIT_LOG]: [
     'log_id',
@@ -78,6 +79,7 @@ const SHEET_HEADERS = Object.freeze({
     'created_by_key',
     'created_at',
     'updated_at',
+    'mirror_event_id',
   ],
 });
 
@@ -145,6 +147,7 @@ const AUDIT_ACTIONS = Object.freeze({
   CONFIG_UPDATED: 'CONFIG_UPDATED',
   KEY_CREATED: 'KEY_CREATED',
   KEY_REVOKED: 'KEY_REVOKED',
+  MIRROR_SYNC_ERROR: 'MIRROR_SYNC_ERROR',
 });
 
 /** @const {Object<string, string>} 虛擬行程修改與刪除策略 */
@@ -164,6 +167,7 @@ const AUDIT_STATUS = Object.freeze({
 const DEFAULT_CONFIG = Object.freeze({
   selected_calendar_ids: [],
   external_ics_urls: [],
+  mirror_calendar_id: '',
   read_past_days: 0,
   read_future_days: 14,
   write_past_days: 0,
@@ -204,6 +208,7 @@ const CONFIG_BOUNDS = Object.freeze({
 const CONFIG_DESCRIPTIONS = Object.freeze({
   selected_calendar_ids: '唯讀聚合的 Google 日曆 ID 清單（JSON 陣列）',
   external_ics_urls: '唯讀聚合的外部 HTTPS .ics 訂閱網址（支援 Outlook / iCloud / Fastmail 等）',
+  mirror_calendar_id: '選配：單向鏡像虛擬行程的專屬 Google 副日曆 ID（留空為純沙盒模式）',
   read_past_days: '允許讀取的過去天數（0、7、14、30、60、90、365 或 -1 代表全部）',
   read_future_days: '允許讀取的未來天數（7、14、30、60、90、365 或 -1 代表全部）',
   write_past_days: '允許補登或修改的過去天數（0 代表不允許補登過去，或填天數 / -1 代表全部）',
@@ -461,6 +466,14 @@ function ensureSheetWithHeaders_(ss, sheetName, headers) {
   if (sheet.getLastRow() === 0) {
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
     sheet.setFrozenRows(1);
+  } else {
+    // 升級擴充欄位時，安全補齊第一列缺少的表頭，不動既有資料列
+    const existingHeaderRow = sheet.getRange(1, 1, 1, headers.length).getValues()[0];
+    for (let i = 0; i < headers.length; i++) {
+      if (!String(existingHeaderRow[i] || '').trim()) {
+        sheet.getRange(1, i + 1).setValue(headers[i]);
+      }
+    }
   }
 
   return { sheet: sheet, created: created };
@@ -1034,6 +1047,11 @@ function validateConfigPatch(patch, currentConfig) {
         };
       }
       sanitized[key] = mode;
+    } else if (key === 'mirror_calendar_id') {
+      if (typeof val !== 'string') {
+        return { valid: false, error: 'mirror_calendar_id 必須為字串。' };
+      }
+      sanitized[key] = val.trim();
     } else if (key === 'timezone') {
       if (typeof val !== 'string' || !TIMEZONE_PATTERN_.test(val.trim())) {
         return { valid: false, error: 'timezone 格式不合法（例：Asia/Taipei）。' };
@@ -1157,6 +1175,7 @@ function getSystemConfig(forceRefresh) {
   const config = {
     selected_calendar_ids: DEFAULT_CONFIG.selected_calendar_ids.slice(),
     external_ics_urls: DEFAULT_CONFIG.external_ics_urls.slice(),
+    mirror_calendar_id: DEFAULT_CONFIG.mirror_calendar_id,
     read_past_days: DEFAULT_CONFIG.read_past_days,
     read_future_days: DEFAULT_CONFIG.read_future_days,
     write_past_days: DEFAULT_CONFIG.write_past_days,
@@ -1315,6 +1334,22 @@ function updateSystemConfig(patch, actorKeyName) {
         updatedConfig.read_future_days +
         '）：AI Agent 無法檢查讀取窗口以外的撞期狀況（盲約模式）。'
     );
+  }
+
+  if (updatedConfig.mirror_calendar_id) {
+    if (
+      Array.isArray(updatedConfig.selected_calendar_ids) &&
+      updatedConfig.selected_calendar_ids.indexOf(updatedConfig.mirror_calendar_id) !== -1
+    ) {
+      warnings.push(
+        '鏡像輸出日曆（Z）同時出現在唯讀來源勾選中：系統已自動跳過回讀 Z 日曆，避免行程重複顯示。'
+      );
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'mirror_calendar_id')) {
+      warnings.push(
+        '已啟用單向鏡像至副日曆 Z：請確認 appsscript.json 已使用包含 calendar 寫入權限的版本（dist-gas/appsscript.mirror.json），並建議使用獨立副日曆專門接收 AI 行程。'
+      );
+    }
   }
 
   return buildApiEnvelope(true, 200, {
@@ -1956,13 +1991,19 @@ function fetchReadOnlySourceEvents(forceRefresh) {
   const aggregated = [];
   const errors = [];
 
-  // 1. 聚合 Google Calendar（唯讀）
+  // 1. 聚合 Google Calendar（唯讀，若與鏡像目標日曆 Z 相同則自動跳過防重複）
   const calIds = Array.isArray(config.selected_calendar_ids)
     ? config.selected_calendar_ids
     : [];
+  const mirrorCalId = typeof config.mirror_calendar_id === 'string'
+    ? config.mirror_calendar_id.trim()
+    : '';
 
   for (let i = 0; i < calIds.length; i++) {
     const calId = calIds[i];
+    if (mirrorCalId && calId === mirrorCalId) {
+      continue;
+    }
     try {
       const cal = CalendarApp.getCalendarById(calId);
       if (!cal) {
@@ -2040,6 +2081,232 @@ function fetchReadOnlySourceEvents(forceRefresh) {
 }
 
 // ============================================================================
+// Module: MirrorService.js
+// ============================================================================
+/**
+ * @fileoverview 單向鏡像服務（V -> Z 專屬 Google 副日曆）。
+ *
+ * 設計原則：
+ * 1. 選配且預設關閉（mirror_calendar_id 為空時完全不執行任何寫入）。
+ * 2. Fail-Soft 降級：若 GAS 未開啟 calendar 權限或鏡像目標日曆暫時不可用，
+ *    僅於 Audit_Log 記錄 MIRROR_SYNC_ERROR，不影響 Virtual_Events 主寫入與 Web UI/.ics 運作。
+ */
+
+/**
+ * 嘗試取得設定的鏡像目標日曆（Z）。
+ *
+ * @param {Object} config 系統設定物件
+ * @returns {{cal: GoogleAppsScript.Calendar.Calendar|null, reason?: string}}
+ */
+function getMirrorTargetCalendar_(config) {
+  const mirrorId =
+    config && typeof config.mirror_calendar_id === 'string'
+      ? config.mirror_calendar_id.trim()
+      : '';
+  if (!mirrorId) {
+    return { cal: null, reason: 'DISABLED' };
+  }
+
+  const cal = CalendarApp.getCalendarById(mirrorId);
+  if (!cal) {
+    return { cal: null, reason: '找不到或無權存取鏡像日曆：' + mirrorId };
+  }
+  return { cal: cal };
+}
+
+/**
+ * 嘗試依 mirror_event_id 尋找目標日曆中的對應事件。
+ *
+ * @param {GoogleAppsScript.Calendar.Calendar} cal 目標日曆
+ * @param {string} mirrorEventId 鏡像事件 ID
+ * @returns {GoogleAppsScript.Calendar.CalendarEvent|null}
+ */
+function findMirrorEventSafe_(cal, mirrorEventId) {
+  if (!cal || !mirrorEventId) {
+    return null;
+  }
+  try {
+    return cal.getEventById(mirrorEventId) || null;
+  } catch (err) {
+    return null;
+  }
+}
+
+/**
+ * 將新建的 Virtual Event 單向鏡像建立至專屬副日曆 Z。
+ *
+ * @param {Object} virtualEvent 新建虛擬事件
+ * @param {Object} config 系統設定
+ * @returns {{skipped?: boolean, ok: boolean, mirror_event_id?: string, error?: string}}
+ */
+function mirrorCreateToCalendar(virtualEvent, config) {
+  try {
+    const target = getMirrorTargetCalendar_(config);
+    if (!target.cal) {
+      if (target.reason === 'DISABLED') {
+        return { ok: true, skipped: true, mirror_event_id: '' };
+      }
+      writeAuditLog({
+        actor_key_name: 'MIRROR_Z',
+        action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
+        target_event_id: virtualEvent.event_id,
+        result_status: AUDIT_STATUS.ERROR,
+        remark: target.reason,
+      });
+      return { ok: false, error: target.reason, mirror_event_id: '' };
+    }
+
+    const start = new Date(virtualEvent.start_iso);
+    const end = new Date(virtualEvent.end_iso);
+    const created = target.cal.createEvent(virtualEvent.title, start, end, {
+      description: 'Synced by Aeonics (' + virtualEvent.event_id + ')',
+    });
+    return {
+      ok: true,
+      mirror_event_id: created && created.getId ? created.getId() : '',
+    };
+  } catch (err) {
+    writeAuditLog({
+      actor_key_name: 'MIRROR_Z',
+      action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
+      target_event_id: virtualEvent.event_id,
+      result_status: AUDIT_STATUS.ERROR,
+      remark: '建立鏡像行程失敗（請確認 appsscript.json 已開通 calendar 權限）：' + err.message,
+    });
+    return { ok: false, error: err.message, mirror_event_id: '' };
+  }
+}
+
+/**
+ * 依修改模式同步改期／調整至專屬副日曆 Z。
+ * - direct_write：原地更新舊事件標題與時間（找不到時補建一筆）。
+ * - append_tombstone：將舊事件標為 [已取消] 並改為灰色，再於 Z 建立新版行程。
+ *
+ * @param {Object} oldEvent 原虛擬事件
+ * @param {Object} newEvent 新版（或原地更新後）虛擬事件
+ * @param {string} mode 修改模式
+ * @param {Object} config 系統設定
+ * @returns {{skipped?: boolean, ok: boolean, mirror_event_id?: string, error?: string}}
+ */
+function mirrorRescheduleOnCalendar(oldEvent, newEvent, mode, config) {
+  try {
+    const target = getMirrorTargetCalendar_(config);
+    if (!target.cal) {
+      if (target.reason === 'DISABLED') {
+        return { ok: true, skipped: true, mirror_event_id: '' };
+      }
+      writeAuditLog({
+        actor_key_name: 'MIRROR_Z',
+        action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
+        target_event_id: newEvent.event_id,
+        result_status: AUDIT_STATUS.ERROR,
+        remark: target.reason,
+      });
+      return { ok: false, error: target.reason, mirror_event_id: '' };
+    }
+
+    const cal = target.cal;
+    const existing = findMirrorEventSafe_(cal, oldEvent.mirror_event_id);
+
+    if (mode === MUTATION_MODES.DIRECT_WRITE) {
+      if (existing) {
+        existing.setTitle(newEvent.title);
+        existing.setTime(new Date(newEvent.start_iso), new Date(newEvent.end_iso));
+        return { ok: true, mirror_event_id: existing.getId() };
+      }
+      const createdDirect = cal.createEvent(
+        newEvent.title,
+        new Date(newEvent.start_iso),
+        new Date(newEvent.end_iso),
+        { description: 'Synced by Aeonics (' + newEvent.event_id + ')' }
+      );
+      return {
+        ok: true,
+        mirror_event_id: createdDirect && createdDirect.getId ? createdDirect.getId() : '',
+      };
+    }
+
+    // append_tombstone：將 Z 上舊事件標成 [已取消] + 灰色，並建立新版
+    if (existing) {
+      const cancelledTitle =
+        oldEvent.title.indexOf(EVENT_DEFAULTS.CANCELLED_PREFIX) === 0
+          ? oldEvent.title
+          : EVENT_DEFAULTS.CANCELLED_PREFIX + oldEvent.title;
+      existing.setTitle(cancelledTitle);
+      if (
+        typeof existing.setColor === 'function' &&
+        CalendarApp.EventColor &&
+        CalendarApp.EventColor.GRAY
+      ) {
+        existing.setColor(CalendarApp.EventColor.GRAY);
+      }
+    }
+
+    const createdNew = cal.createEvent(
+      newEvent.title,
+      new Date(newEvent.start_iso),
+      new Date(newEvent.end_iso),
+      { description: 'Synced by Aeonics (' + newEvent.event_id + ')' }
+    );
+    return {
+      ok: true,
+      mirror_event_id: createdNew && createdNew.getId ? createdNew.getId() : '',
+    };
+  } catch (err) {
+    writeAuditLog({
+      actor_key_name: 'MIRROR_Z',
+      action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
+      target_event_id: newEvent.event_id,
+      result_status: AUDIT_STATUS.ERROR,
+      remark: '同步改期至鏡像日曆失敗：' + err.message,
+    });
+    return { ok: false, error: err.message, mirror_event_id: '' };
+  }
+}
+
+/**
+ * 刪除虛擬行程時，同步從專屬副日曆 Z 移除對應鏡像事件。
+ *
+ * @param {Object} targetEvent 欲刪除之虛擬事件
+ * @param {Object} config 系統設定
+ * @returns {{skipped?: boolean, ok: boolean, deleted?: boolean, error?: string}}
+ */
+function mirrorDeleteOnCalendar(targetEvent, config) {
+  try {
+    const target = getMirrorTargetCalendar_(config);
+    if (!target.cal) {
+      if (target.reason === 'DISABLED') {
+        return { ok: true, skipped: true, deleted: false };
+      }
+      writeAuditLog({
+        actor_key_name: 'MIRROR_Z',
+        action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
+        target_event_id: targetEvent.event_id,
+        result_status: AUDIT_STATUS.ERROR,
+        remark: target.reason,
+      });
+      return { ok: false, error: target.reason };
+    }
+
+    const existing = findMirrorEventSafe_(target.cal, targetEvent.mirror_event_id);
+    if (existing) {
+      existing.deleteEvent();
+      return { ok: true, deleted: true };
+    }
+    return { ok: true, deleted: false };
+  } catch (err) {
+    writeAuditLog({
+      actor_key_name: 'MIRROR_Z',
+      action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
+      target_event_id: targetEvent.event_id,
+      result_status: AUDIT_STATUS.ERROR,
+      remark: '刪除鏡像行程失敗：' + err.message,
+    });
+    return { ok: false, error: err.message };
+  }
+}
+
+// ============================================================================
 // Module: EventEngine.js
 // ============================================================================
 /**
@@ -2091,16 +2358,17 @@ function rowToVirtualEvent_(row, rowIndex) {
     created_by_key: String(row[8] || '').trim(),
     created_at: String(row[9] || '').trim(),
     updated_at: String(row[10] || '').trim(),
+    mirror_event_id: String(row[11] || '').trim(),
     source_type: 'virtual',
     readonly: false,
   };
 }
 
 /**
- * 將 Virtual Event 物件轉為可寫入 Sheet 的 11 欄陣列（含公式注入消毒）。
+ * 將 Virtual Event 物件轉為可寫入 Sheet 的 12 欄陣列（含公式注入消毒）。
  *
  * @param {Object} ev 事件物件
- * @returns {Array<*>} 11 欄列陣列
+ * @returns {Array<*>} 12 欄列陣列
  */
 function virtualEventToRow_(ev) {
   return [
@@ -2115,6 +2383,7 @@ function virtualEventToRow_(ev) {
     sanitizeSheetText(ev.created_by_key || ''),
     ev.created_at,
     ev.updated_at,
+    ev.mirror_event_id || '',
   ];
 }
 
@@ -2137,6 +2406,7 @@ function toPublicVirtualEvent_(ev) {
     created_by_key: ev.created_by_key,
     created_at: ev.created_at,
     updated_at: ev.updated_at,
+    mirror_event_id: ev.mirror_event_id || '',
     source_type: 'virtual',
     readonly: ev.status !== EVENT_STATUS.ACTIVE,
   };
@@ -2369,7 +2639,16 @@ function createVirtualEvent(input, actorKeyName) {
       created_by_key: actor,
       created_at: nowIso,
       updated_at: nowIso,
+      mirror_event_id: '',
     };
+
+    const mirrorRes =
+      typeof mirrorCreateToCalendar === 'function'
+        ? mirrorCreateToCalendar(newEvent, config)
+        : { skipped: true, mirror_event_id: '' };
+    if (mirrorRes && mirrorRes.mirror_event_id) {
+      newEvent.mirror_event_id = mirrorRes.mirror_event_id;
+    }
 
     const row = virtualEventToRow_(newEvent);
     sheet
@@ -2516,6 +2795,14 @@ function rescheduleVirtualEvent(input, actorKeyName) {
         updated_at: nowIso,
       });
 
+      const directMirror =
+        typeof mirrorRescheduleOnCalendar === 'function'
+          ? mirrorRescheduleOnCalendar(oldEvent, directUpdated, MUTATION_MODES.DIRECT_WRITE, config)
+          : { skipped: true };
+      if (directMirror && directMirror.mirror_event_id) {
+        directUpdated.mirror_event_id = directMirror.mirror_event_id;
+      }
+
       const directRow = virtualEventToRow_(directUpdated);
       sheet.getRange(oldEvent._rowIndex, 1, 1, directRow.length).setValues([directRow]);
       cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
@@ -2564,7 +2851,16 @@ function rescheduleVirtualEvent(input, actorKeyName) {
       created_by_key: actor,
       created_at: nowIso,
       updated_at: nowIso,
+      mirror_event_id: '',
     };
+
+    const mirrorMove =
+      typeof mirrorRescheduleOnCalendar === 'function'
+        ? mirrorRescheduleOnCalendar(oldEvent, newEvent, MUTATION_MODES.APPEND_TOMBSTONE, config)
+        : { skipped: true, mirror_event_id: '' };
+    if (mirrorMove && mirrorMove.mirror_event_id) {
+      newEvent.mirror_event_id = mirrorMove.mirror_event_id;
+    }
 
     const oldRow = virtualEventToRow_(supersededEvent);
     const newRow = virtualEventToRow_(newEvent);
@@ -2677,6 +2973,10 @@ function deleteVirtualEvent(eventId, actorKeyName, actorRole) {
       notify_enabled: false,
       updated_at: nowIso,
     });
+
+    if (typeof mirrorDeleteOnCalendar === 'function') {
+      mirrorDeleteOnCalendar(target, config);
+    }
 
     const row = virtualEventToRow_(deletedEvent);
     sheet.getRange(target._rowIndex, 1, 1, row.length).setValues([row]);
@@ -2875,6 +3175,232 @@ function buildIcsCalendar(events, options) {
 }
 
 // ============================================================================
+// Module: ArchiverService.js
+// ============================================================================
+/**
+ * @fileoverview Phase 4 每日維護排程：過期虛擬行程歸檔與 Audit_Log 按筆數自動輪替。
+ *
+ * 安全原則：
+ * 1. 先寫入歸檔工作表確認無誤後，才覆寫／清除原表列（Write-First Safety）。
+ * 2. 所有搬移皆在 ScriptLock 保護下執行，防止與線上請求競態覆蓋。
+ */
+
+/**
+ * 將已刪除（deleted）或已超過可見窗口的過期虛擬行程搬移至 Archived_Events。
+ *
+ * @returns {{ok: boolean, archived_count?: number, remaining_count?: number, error?: string}}
+ */
+function archiveExpiredVirtualEvents() {
+  const config = getSystemConfig(true);
+  const pastMs = Math.max(
+    24 * 60 * 60 * 1000,
+    resolveEffectiveDays(config.read_past_days) * 24 * 60 * 60 * 1000
+  );
+  const cutoffMs = Date.now() - pastMs;
+
+  const lockOutcome = withScriptLock(function () {
+    const ss = getGatewaySpreadsheet();
+    const vSheet = ss.getSheetByName(SHEET_NAMES.VIRTUAL_EVENTS);
+    const aSheet = ss.getSheetByName(SHEET_NAMES.ARCHIVED_EVENTS);
+    if (!vSheet || !aSheet) {
+      throw new Error('找不到 Virtual_Events 或 Archived_Events 工作表');
+    }
+
+    const lastRow = vSheet.getLastRow();
+    if (lastRow <= 1) {
+      return { archived_count: 0, remaining_count: 0 };
+    }
+
+    const colCount = SHEET_HEADERS[SHEET_NAMES.VIRTUAL_EVENTS].length;
+    const rows = vSheet.getRange(2, 1, lastRow - 1, colCount).getValues();
+    const toArchive = [];
+    const toKeep = [];
+
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      if (!row[0]) continue;
+      const status = String(row[2] || '').trim();
+      const endMs = new Date(String(row[5] || '')).getTime();
+
+      if (status === EVENT_STATUS.DELETED || (!isNaN(endMs) && endMs < cutoffMs)) {
+        toArchive.push(row);
+      } else {
+        toKeep.push(row);
+      }
+    }
+
+    if (toArchive.length === 0) {
+      return { archived_count: 0, remaining_count: toKeep.length };
+    }
+
+    // 先寫入歸檔表，再重寫 Virtual_Events 主表
+    const archiveStartRow = aSheet.getLastRow() + 1;
+    aSheet.getRange(archiveStartRow, 1, toArchive.length, colCount).setValues(toArchive);
+
+    if (toKeep.length > 0) {
+      vSheet.getRange(2, 1, toKeep.length, colCount).setValues(toKeep);
+    }
+    const leftoverRows = lastRow - 1 - toKeep.length;
+    if (leftoverRows > 0) {
+      vSheet.getRange(2 + toKeep.length, 1, leftoverRows, colCount).clearContent();
+    }
+
+    cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
+
+    writeAuditLog({
+      actor_key_name: 'CRON',
+      action_type: AUDIT_ACTIONS.DAILY_ARCHIVE,
+      result_status: AUDIT_STATUS.SUCCESS,
+      after_snapshot: {
+        archived_count: toArchive.length,
+        remaining_count: toKeep.length,
+      },
+      remark: '每日自動歸檔過期與已刪除虛擬行程',
+    });
+
+    return {
+      archived_count: toArchive.length,
+      remaining_count: toKeep.length,
+    };
+  });
+
+  if (!lockOutcome.acquired) {
+    return { ok: false, error: 'LOCK_TIMEOUT' };
+  }
+  return Object.assign({ ok: true }, lockOutcome.result);
+}
+
+/**
+ * 取得下一個尚未使用的 Audit_Log_Archive_NNN 工作表名稱。
+ *
+ * @param {GoogleAppsScript.Spreadsheet.Spreadsheet} ss 目標試算表
+ * @returns {string} 新歸檔分頁名稱
+ */
+function nextAuditArchiveSheetName_(ss) {
+  const sheets = ss.getSheets();
+  let maxSeq = 0;
+  for (let i = 0; i < sheets.length; i++) {
+    const m = sheets[i].getName().match(/^Audit_Log_Archive_(\d+)$/);
+    if (m) {
+      const seq = Number(m[1]);
+      if (seq > maxSeq) maxSeq = seq;
+    }
+  }
+  return 'Audit_Log_Archive_' + String(maxSeq + 1).padStart(3, '0');
+}
+
+/**
+ * 當 Audit_Log 超過 audit_max_rows 時，將最舊紀錄整批輪替至 Audit_Log_Archive_NNN，
+ * 主表僅保留最新 audit_keep_rows 筆。
+ *
+ * @returns {{ok: boolean, rotated?: boolean, archive_sheet?: string, moved_count?: number, kept_count?: number, error?: string}}
+ */
+function rotateAuditLogIfNeeded() {
+  const config = getSystemConfig(true);
+  const maxRows = config.audit_max_rows || DEFAULT_CONFIG.audit_max_rows;
+  const keepRows = config.audit_keep_rows || DEFAULT_CONFIG.audit_keep_rows;
+
+  const lockOutcome = withScriptLock(function () {
+    const ss = getGatewaySpreadsheet();
+    const auditSheet = ss.getSheetByName(SHEET_NAMES.AUDIT_LOG);
+    if (!auditSheet) {
+      throw new Error('找不到 Audit_Log 工作表');
+    }
+
+    const lastRow = auditSheet.getLastRow();
+    const dataRows = Math.max(0, lastRow - 1);
+    if (dataRows <= maxRows) {
+      return { rotated: false, kept_count: dataRows };
+    }
+
+    const colCount = SHEET_HEADERS[SHEET_NAMES.AUDIT_LOG].length;
+    const allRows = auditSheet.getRange(2, 1, dataRows, colCount).getValues();
+    const moveCount = Math.max(1, dataRows - keepRows);
+    const toArchive = allRows.slice(0, moveCount);
+    const toKeep = allRows.slice(moveCount);
+
+    const archiveName = nextAuditArchiveSheetName_(ss);
+    const { sheet: archiveSheet } = ensureSheetWithHeaders_(
+      ss,
+      archiveName,
+      SHEET_HEADERS[SHEET_NAMES.AUDIT_LOG]
+    );
+    archiveSheet.getRange(2, 1, toArchive.length, colCount).setValues(toArchive);
+
+    if (toKeep.length > 0) {
+      auditSheet.getRange(2, 1, toKeep.length, colCount).setValues(toKeep);
+    }
+    const leftover = dataRows - toKeep.length;
+    if (leftover > 0) {
+      auditSheet.getRange(2 + toKeep.length, 1, leftover, colCount).clearContent();
+    }
+
+    writeAuditLog({
+      actor_key_name: 'CRON',
+      action_type: AUDIT_ACTIONS.DAILY_ARCHIVE,
+      result_status: AUDIT_STATUS.SUCCESS,
+      after_snapshot: {
+        archive_sheet: archiveName,
+        moved_count: toArchive.length,
+        kept_count: toKeep.length,
+      },
+      remark: 'Audit_Log 達上限已自動輪替封存',
+    });
+
+    return {
+      rotated: true,
+      archive_sheet: archiveName,
+      moved_count: toArchive.length,
+      kept_count: toKeep.length,
+    };
+  });
+
+  if (!lockOutcome.acquired) {
+    return { ok: false, error: 'LOCK_TIMEOUT' };
+  }
+  return Object.assign({ ok: true }, lockOutcome.result);
+}
+
+/**
+ * 每日排程主入口：歸檔過期虛擬行程、檢查 Audit_Log 輪替並重建快取。
+ *
+ * @returns {{events: Object, audit: Object}} 執行結果摘要
+ */
+function runDailyMaintenance() {
+  const eventsRes = archiveExpiredVirtualEvents();
+  const auditRes = rotateAuditLogIfNeeded();
+  cacheRemoveAll([CACHE_KEYS.EVENTS_ACTIVE, CACHE_KEYS.CAL_SOURCE]);
+  Logger.log(
+    '[ArchiverService] 每日維護完成：歸檔行程=%s，日誌輪替=%s',
+    JSON.stringify(eventsRes),
+    JSON.stringify(auditRes)
+  );
+  return { events: eventsRes, audit: auditRes };
+}
+
+/**
+ * 冪等安裝每日凌晨 3 點執行的維護排程觸發器（避免重複建立）。
+ *
+ * @returns {{installed: boolean, alreadyExists: boolean}}
+ */
+function installDailyMaintenanceTrigger() {
+  const triggers = ScriptApp.getProjectTriggers();
+  for (let i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'runDailyMaintenance') {
+      return { installed: false, alreadyExists: true };
+    }
+  }
+
+  ScriptApp.newTrigger('runDailyMaintenance')
+    .timeBased()
+    .everyDays(1)
+    .atHour(3)
+    .create();
+
+  return { installed: true, alreadyExists: false };
+}
+
+// ============================================================================
 // Module: SetupHelper.js
 // ============================================================================
 /**
@@ -3021,6 +3547,10 @@ function init(spreadsheetId) {
 function setupStep1_Init(spreadsheetId) {
   const initRes = initializeGateway(spreadsheetId);
   const triggerRes = installOnEditTrigger();
+  const dailyTriggerRes =
+    typeof installDailyMaintenanceTrigger === 'function'
+      ? installDailyMaintenanceTrigger()
+      : { installed: false, alreadyExists: false };
 
   Logger.log('=== Aeonics 步驟 1 初始化完成 ===');
   Logger.log('試算表 ID：%s', initRes.spreadsheetId);
@@ -3031,8 +3561,12 @@ function setupStep1_Init(spreadsheetId) {
     'onEdit 觸發器：%s',
     triggerRes.installed ? '已安裝' : '已存在（不重複安裝）'
   );
+  Logger.log(
+    '每日歸檔排程：%s',
+    dailyTriggerRes.installed ? '已安裝（每日凌晨 3 點）' : '已存在（不重複安裝）'
+  );
 
-  return { init: initRes, trigger: triggerRes };
+  return { init: initRes, trigger: triggerRes, dailyTrigger: dailyTriggerRes };
 }
 
 /**
@@ -3306,6 +3840,7 @@ function webAppDispatch(request) {
           const allowedSetupFields = [
             'selected_calendar_ids',
             'external_ics_urls',
+            'mirror_calendar_id',
             'read_past_days',
             'read_future_days',
             'write_past_days',
@@ -3520,6 +4055,7 @@ function getAggregatedCalendarView(forceRefresh) {
     write_past_days: config.write_past_days,
     write_future_days: config.write_future_days,
     mutation_mode: config.mutation_mode,
+    mirror_calendar_id: config.mirror_calendar_id || '',
     timezone: config.timezone,
     window_start: sourceRes.window_start,
     window_end: sourceRes.window_end,

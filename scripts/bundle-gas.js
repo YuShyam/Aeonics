@@ -20,8 +20,10 @@ const MODULE_ORDER = [
   'ConfigService.js',
   'AuthService.js',
   'CalendarSourceService.js',
+  'MirrorService.js',
   'EventEngine.js',
   'IcsBuilder.js',
+  'ArchiverService.js',
   'SetupHelper.js',
   'WebAppController.js',
   'GatewayApi.js',
@@ -65,11 +67,16 @@ function buildBundle() {
 
   fs.copyFileSync(path.join(SRC_DIR, 'WebUI.html'), path.join(DIST_DIR, 'WebUI.html'));
   fs.copyFileSync(path.join(SRC_DIR, 'appsscript.json'), path.join(DIST_DIR, 'appsscript.json'));
+  fs.copyFileSync(
+    path.join(SRC_DIR, 'appsscript.mirror.json'),
+    path.join(DIST_DIR, 'appsscript.mirror.json')
+  );
 
-  console.log('已產出兩檔手動部署包：');
+  console.log('已產出手動部署包：');
   console.log(' - ' + path.relative(ROOT, outGsPath));
   console.log(' - dist-gas/WebUI.html');
   console.log(' - dist-gas/appsscript.json');
+  console.log(' - dist-gas/appsscript.mirror.json');
 }
 
 buildBundle();

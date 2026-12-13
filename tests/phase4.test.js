@@ -1,0 +1,332 @@
+/**
+ * @fileoverview Phase 4（每日歸檔輪替、相容升級）與選配 Z 日曆單向鏡像整合測試。
+ */
+
+const { describe, it, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const { installGasMocks, loadPhase1Modules } = require('./gasMock.js');
+
+/**
+ * 建立支援讀寫與事件追蹤的 Mock Google 日曆物件。
+ *
+ * @param {string} id 日曆 ID
+ * @param {string} name 日曆名稱
+ * @param {Array<Object>} [initialEvents] 預設唯讀來源事件
+ * @returns {Object} Mock Calendar 實例
+ */
+function createMockCalendar(id, name, initialEvents = []) {
+  let seq = 0;
+  const store = new Map();
+
+  const makeEventObj = (rec) => ({
+    getId: () => rec.id,
+    getTitle: () => rec.title,
+    getStartTime: () => new Date(rec.start),
+    getEndTime: () => new Date(rec.end),
+    isAllDayEvent: () => Boolean(rec.allDay),
+    getColor: () => rec.color || '',
+    setTitle: (t) => {
+      rec.title = t;
+    },
+    setTime: (s, e) => {
+      rec.start = new Date(s);
+      rec.end = new Date(e);
+    },
+    setColor: (c) => {
+      rec.color = c;
+    },
+    deleteEvent: () => {
+      store.delete(rec.id);
+    },
+  });
+
+  for (const item of initialEvents) {
+    const eid = item.id || `${id}_evt_${++seq}`;
+    store.set(eid, {
+      id: eid,
+      title: item.title,
+      start: new Date(item.start),
+      end: new Date(item.end),
+      allDay: Boolean(item.allDay),
+      color: '',
+    });
+  }
+
+  return {
+    _store: store,
+    getId: () => id,
+    getName: () => name,
+    isOwnedByMe: () => true,
+    getEvents: (start, end) => {
+      const sMs = start.getTime();
+      const eMs = end.getTime();
+      const out = [];
+      for (const rec of store.values()) {
+        if (rec.end.getTime() > sMs && rec.start.getTime() < eMs) {
+          out.push(makeEventObj(rec));
+        }
+      }
+      return out;
+    },
+    getEventById: (eid) => {
+      const rec = store.get(eid);
+      return rec ? makeEventObj(rec) : null;
+    },
+    createEvent: (title, start, end) => {
+      const eid = `z_evt_${++seq}`;
+      const rec = {
+        id: eid,
+        title,
+        start: new Date(start),
+        end: new Date(end),
+        allDay: false,
+        color: '',
+      };
+      store.set(eid, rec);
+      return makeEventObj(rec);
+    },
+  };
+}
+
+describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日歸檔輪替', () => {
+  let env;
+  let api;
+
+  beforeEach(() => {
+    env = installGasMocks();
+    api = loadPhase1Modules();
+    api.initializeGateway('mock-spreadsheet-id-001');
+  });
+
+  it('應支援 V -> Z 單向鏡像（建立、append_tombstone 改期、direct_write 改寫與刪除），且來源聚合自動跳過 Z', () => {
+    const futureStart = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
+    const futureEnd = new Date(futureStart.getTime() + 60 * 60 * 1000);
+    const moveStart = new Date(futureStart.getTime() + 24 * 60 * 60 * 1000);
+    const moveEnd = new Date(moveStart.getTime() + 60 * 60 * 1000);
+
+    const sourceCal = createMockCalendar('cal_source_a', 'Work_A', [
+      { id: 'src_fixed_1', title: '固定週會', start: futureStart, end: futureEnd },
+    ]);
+    const mirrorCal = createMockCalendar('cal_mirror_z', 'Aeonics_Sandbox');
+
+    env.calendars.set('cal_source_a', sourceCal);
+    env.calendars.set('cal_mirror_z', mirrorCal);
+
+    // 故意同時勾選來源 A 與鏡像 Z，驗證警告與來源防重複過濾
+    const cfgRes = api.updateSystemConfig(
+      {
+        selected_calendar_ids: ['cal_source_a', 'cal_mirror_z'],
+        mirror_calendar_id: 'cal_mirror_z',
+        mutation_mode: 'append_tombstone',
+      },
+      'Owner_Test'
+    );
+    assert.equal(cfgRes.ok, true);
+    assert.ok(cfgRes.warnings.some((w) => w.includes('跳過回讀 Z 日曆')));
+    assert.ok(cfgRes.warnings.some((w) => w.includes('appsscript.mirror.json')));
+
+    // 1. 建立虛擬事件應同步鏡像到 Z，並於 Virtual_Events 第 12 欄寫入 mirror_event_id
+    const created = api.createVirtualEvent(
+      {
+        title: 'AI 預約牙醫',
+        start_iso: futureStart.toISOString(),
+        end_iso: futureEnd.toISOString(),
+      },
+      'AI_Bot'
+    );
+    assert.equal(created.ok, true);
+    assert.ok(created.event.mirror_event_id);
+    assert.equal(mirrorCal._store.size, 1);
+    const zFirst = mirrorCal._store.get(created.event.mirror_event_id);
+    assert.equal(zFirst.title, 'AI 預約牙醫');
+
+    // 2. 來源聚合不得讀回 Z 內的鏡像事件（只會有 sourceCal 的 1 筆）
+    const sourceEvents = api.fetchReadOnlySourceEvents(api.getSystemConfig(true), true);
+    assert.equal(sourceEvents.events.length, 1);
+    assert.equal(sourceEvents.events[0].title, '固定週會');
+
+    // 3. append_tombstone 改期：Z 的舊事件應變成 [已取消] + 灰色，並建立新鏡像事件
+    const rescheduled = api.rescheduleVirtualEvent(
+      {
+        event_id: created.event.event_id,
+        title: 'AI 預約牙醫（改期）',
+        start_iso: moveStart.toISOString(),
+        end_iso: moveEnd.toISOString(),
+      },
+      'AI_Bot',
+      'contributor'
+    );
+    assert.equal(rescheduled.ok, true);
+    assert.equal(mirrorCal._store.size, 2);
+    assert.equal(zFirst.title, '[已取消] AI 預約牙醫');
+    assert.equal(zFirst.color, globalThis.CalendarApp.EventColor.GRAY);
+    const zSecond = mirrorCal._store.get(rescheduled.event.mirror_event_id);
+    assert.equal(zSecond.title, 'AI 預約牙醫（改期）');
+
+    // 4. direct_write 原地改期與刪除：Z 應原地更新後再同步刪除
+    api.updateSystemConfig({ mutation_mode: 'direct_write' }, 'Owner_Test');
+    const directUpdated = api.rescheduleVirtualEvent(
+      {
+        event_id: rescheduled.event.event_id,
+        title: 'AI 預約牙醫（直改）',
+        start_iso: futureStart.toISOString(),
+        end_iso: futureEnd.toISOString(),
+      },
+      'AI_Bot',
+      'contributor'
+    );
+    assert.equal(directUpdated.ok, true);
+    assert.equal(directUpdated.event.mirror_event_id, zSecond.id);
+    assert.equal(zSecond.title, 'AI 預約牙醫（直改）');
+
+    const deleted = api.deleteVirtualEvent(
+      rescheduled.event.event_id,
+      'Owner_Test',
+      'owner'
+    );
+    assert.equal(deleted.ok, true);
+    assert.equal(mirrorCal._store.has(zSecond.id), false);
+    assert.equal(mirrorCal._store.size, 1); // 僅剩之前的已取消留痕
+  });
+
+  it('Mirror Fail-Soft：缺少 calendar 權限或寫入 Z 拋錯時，Virtual_Events 仍應成功且 Audit_Log 記錄 MIRROR_SYNC_ERROR', () => {
+    const start = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const end = new Date(start.getTime() + 60 * 60 * 1000);
+
+    const brokenCal = createMockCalendar('cal_mirror_broken', 'Broken_Z');
+    brokenCal.createEvent = () => {
+      throw new Error('Exception: No permission for calendar scope');
+    };
+    env.calendars.set('cal_mirror_broken', brokenCal);
+
+    api.updateSystemConfig({ mirror_calendar_id: 'cal_mirror_broken' }, 'Owner_Test');
+
+    const created = api.createVirtualEvent(
+      {
+        title: 'FailSoft 測試排程',
+        start_iso: start.toISOString(),
+        end_iso: end.toISOString(),
+      },
+      'AI_Bot'
+    );
+    assert.equal(created.ok, true);
+    assert.equal(created.event.mirror_event_id, '');
+
+    const auditSheet = env.spreadsheet.getSheetByName(api.SHEET_NAMES.AUDIT_LOG);
+    const auditRows = auditSheet.getRange(2, 1, auditSheet.getLastRow() - 1, 9).getValues();
+    const mirrorErrRow = auditRows.find((r) => r[3] === api.AUDIT_ACTIONS.MIRROR_SYNC_ERROR);
+    assert.ok(mirrorErrRow);
+    assert.equal(mirrorErrRow[4], created.event.event_id);
+  });
+
+  it('ArchiverService 應正確搬移過期與 deleted 行程至 Archived_Events，保留活躍行程', () => {
+    const vSheet = env.spreadsheet.getSheetByName(api.SHEET_NAMES.VIRTUAL_EVENTS);
+    const aSheet = env.spreadsheet.getSheetByName(api.SHEET_NAMES.ARCHIVED_EVENTS);
+
+    const oldStart = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString();
+    const oldEnd = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000 + 3600000).toISOString();
+    const futureStart = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString();
+    const futureEnd = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000 + 3600000).toISOString();
+
+    const nowIso = new Date().toISOString();
+    vSheet.getRange(2, 1, 3, 12).setValues([
+      ['vevt_old_1', '', 'active', '十天前過期行程', oldStart, oldEnd, '#1A73E8', false, 'Bot', nowIso, nowIso, 'z_1'],
+      ['vevt_del_1', '', 'deleted', '未來但已刪除', futureStart, futureEnd, '#1A73E8', false, 'Bot', nowIso, nowIso, ''],
+      ['vevt_keep_1', '', 'active', '兩天後有效行程', futureStart, futureEnd, '#1A73E8', false, 'Bot', nowIso, nowIso, 'z_2'],
+    ]);
+
+    const res = api.archiveExpiredVirtualEvents();
+    assert.equal(res.ok, true);
+    assert.equal(res.archived_count, 2);
+    assert.equal(res.remaining_count, 1);
+
+    assert.equal(vSheet.getLastRow(), 2); // header + 1 kept row
+    assert.equal(vSheet.getRange(2, 1, 1, 1).getValues()[0][0], 'vevt_keep_1');
+
+    assert.equal(aSheet.getLastRow(), 3); // header + 2 archived rows
+    const archivedIds = aSheet.getRange(2, 1, 2, 12).getValues().map((r) => r[0]);
+    assert.deepEqual(archivedIds, ['vevt_old_1', 'vevt_del_1']);
+    assert.equal(aSheet.getRange(2, 12, 1, 1).getValues()[0][0], 'z_1');
+  });
+
+  it('rotateAuditLogIfNeeded 超過 audit_max_rows 時應先寫入 Audit_Log_Archive_NNN 再保留最新筆數', () => {
+    const minMax = api.CONFIG_BOUNDS.MIN_AUDIT_MAX_ROWS;
+    const minKeep = api.CONFIG_BOUNDS.MIN_AUDIT_KEEP_ROWS;
+    api.updateSystemConfig({ audit_max_rows: minMax, audit_keep_rows: minKeep }, 'Owner_Test');
+
+    const auditSheet = env.spreadsheet.getSheetByName(api.SHEET_NAMES.AUDIT_LOG);
+    const totalToSeed = minMax + 25;
+    const rows = [];
+    for (let i = 1; i <= totalToSeed; i++) {
+      rows.push([
+        `log_seed_${i}`,
+        new Date().toISOString(),
+        'Tester',
+        'CREATE',
+        `vevt_${i}`,
+        '',
+        '',
+        'SUCCESS',
+        `seed ${i}`,
+      ]);
+    }
+    auditSheet.getRange(2, 1, totalToSeed, 9).setValues(rows);
+
+    const rot1 = api.rotateAuditLogIfNeeded();
+    assert.equal(rot1.ok, true);
+    assert.equal(rot1.rotated, true);
+    assert.equal(rot1.archive_sheet, 'Audit_Log_Archive_001');
+    assert.equal(rot1.kept_count, minKeep);
+    assert.equal(rot1.moved_count, totalToSeed - minKeep);
+
+    const arch1 = env.spreadsheet.getSheetByName('Audit_Log_Archive_001');
+    assert.ok(arch1);
+    assert.equal(arch1.getLastRow(), 1 + rot1.moved_count);
+    assert.equal(arch1.getRange(2, 1, 1, 1).getValues()[0][0], 'log_seed_1');
+
+    // Audit_Log 目前保留 minKeep 筆 + 1 筆輪替紀錄
+    assert.equal(auditSheet.getLastRow(), 1 + minKeep + 1);
+    assert.equal(
+      auditSheet.getRange(2, 1, 1, 1).getValues()[0][0],
+      `log_seed_${rot1.moved_count + 1}`
+    );
+
+    // 再次塞超過上限，應自動產生 Audit_Log_Archive_002
+    const extraRows = [];
+    for (let i = 1; i <= totalToSeed; i++) {
+      extraRows.push([
+        `log_round2_${i}`,
+        new Date().toISOString(),
+        'Tester',
+        'CREATE',
+        `vevt_r2_${i}`,
+        '',
+        '',
+        'SUCCESS',
+        'round2',
+      ]);
+    }
+    auditSheet.getRange(2, 1, totalToSeed, 9).setValues(extraRows);
+    const rot2 = api.rotateAuditLogIfNeeded();
+    assert.equal(rot2.rotated, true);
+    assert.equal(rot2.archive_sheet, 'Audit_Log_Archive_002');
+  });
+
+  it('setupStep1_Init 與 initializeGateway 應冪等安裝每日排程並相容舊版 11 欄工作表補齊第 12 欄', () => {
+    // 清除測試前建好的第 12 欄標題，模擬從舊版升級
+    const vSheet = env.spreadsheet.getSheetByName(api.SHEET_NAMES.VIRTUAL_EVENTS);
+    vSheet.getRange(1, 12, 1, 1).setValue('');
+    vSheet.getRange(2, 1, 1, 11).setValues([
+      ['vevt_legacy_1', '', 'active', '舊版行程', '2026-12-20T01:00:00Z', '2026-12-20T02:00:00Z', '#1A73E8', false, 'Owner', '2026-12-13T00:00:00Z', '2026-12-13T00:00:00Z'],
+    ]);
+
+    const s1 = api.setupStep1_Init('mock-spreadsheet-id-001');
+    assert.equal(vSheet.getRange(1, 12, 1, 1).getValues()[0][0], 'mirror_event_id');
+    assert.equal(vSheet.getRange(2, 1, 1, 1).getValues()[0][0], 'vevt_legacy_1');
+    assert.equal(s1.dailyTrigger.installed, true);
+
+    const s2 = api.installDailyMaintenanceTrigger();
+    assert.equal(s2.installed, false);
+    assert.equal(s2.alreadyExists, true);
+  });
+});

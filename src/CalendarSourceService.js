@@ -171,13 +171,19 @@ function fetchReadOnlySourceEvents(forceRefresh) {
   const aggregated = [];
   const errors = [];
 
-  // 1. 聚合 Google Calendar（唯讀）
+  // 1. 聚合 Google Calendar（唯讀，若與鏡像目標日曆 Z 相同則自動跳過防重複）
   const calIds = Array.isArray(config.selected_calendar_ids)
     ? config.selected_calendar_ids
     : [];
+  const mirrorCalId = typeof config.mirror_calendar_id === 'string'
+    ? config.mirror_calendar_id.trim()
+    : '';
 
   for (let i = 0; i < calIds.length; i++) {
     const calId = calIds[i];
+    if (mirrorCalId && calId === mirrorCalId) {
+      continue;
+    }
     try {
       const cal = CalendarApp.getCalendarById(calId);
       if (!cal) {

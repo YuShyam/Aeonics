@@ -26,6 +26,7 @@ const SHEET_HEADERS = Object.freeze({
     'created_by_key',
     'created_at',
     'updated_at',
+    'mirror_event_id',
   ],
   [SHEET_NAMES.AUDIT_LOG]: [
     'log_id',
@@ -65,6 +66,7 @@ const SHEET_HEADERS = Object.freeze({
     'created_by_key',
     'created_at',
     'updated_at',
+    'mirror_event_id',
   ],
 });
 
@@ -132,6 +134,7 @@ const AUDIT_ACTIONS = Object.freeze({
   CONFIG_UPDATED: 'CONFIG_UPDATED',
   KEY_CREATED: 'KEY_CREATED',
   KEY_REVOKED: 'KEY_REVOKED',
+  MIRROR_SYNC_ERROR: 'MIRROR_SYNC_ERROR',
 });
 
 /** @const {Object<string, string>} 虛擬行程修改與刪除策略 */
@@ -151,6 +154,7 @@ const AUDIT_STATUS = Object.freeze({
 const DEFAULT_CONFIG = Object.freeze({
   selected_calendar_ids: [],
   external_ics_urls: [],
+  mirror_calendar_id: '',
   read_past_days: 0,
   read_future_days: 14,
   write_past_days: 0,
@@ -191,6 +195,7 @@ const CONFIG_BOUNDS = Object.freeze({
 const CONFIG_DESCRIPTIONS = Object.freeze({
   selected_calendar_ids: '唯讀聚合的 Google 日曆 ID 清單（JSON 陣列）',
   external_ics_urls: '唯讀聚合的外部 HTTPS .ics 訂閱網址（支援 Outlook / iCloud / Fastmail 等）',
+  mirror_calendar_id: '選配：單向鏡像虛擬行程的專屬 Google 副日曆 ID（留空為純沙盒模式）',
   read_past_days: '允許讀取的過去天數（0、7、14、30、60、90、365 或 -1 代表全部）',
   read_future_days: '允許讀取的未來天數（7、14、30、60、90、365 或 -1 代表全部）',
   write_past_days: '允許補登或修改的過去天數（0 代表不允許補登過去，或填天數 / -1 代表全部）',

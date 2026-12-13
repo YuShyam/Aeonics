@@ -47,6 +47,14 @@ function ensureSheetWithHeaders_(ss, sheetName, headers) {
   if (sheet.getLastRow() === 0) {
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
     sheet.setFrozenRows(1);
+  } else {
+    // 升級擴充欄位時，安全補齊第一列缺少的表頭，不動既有資料列
+    const existingHeaderRow = sheet.getRange(1, 1, 1, headers.length).getValues()[0];
+    for (let i = 0; i < headers.length; i++) {
+      if (!String(existingHeaderRow[i] || '').trim()) {
+        sheet.getRange(1, i + 1).setValue(headers[i]);
+      }
+    }
   }
 
   return { sheet: sheet, created: created };

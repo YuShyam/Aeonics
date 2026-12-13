@@ -130,6 +130,7 @@ function webAppDispatch(request) {
           const allowedSetupFields = [
             'selected_calendar_ids',
             'external_ics_urls',
+            'mirror_calendar_id',
             'read_past_days',
             'read_future_days',
             'write_past_days',
