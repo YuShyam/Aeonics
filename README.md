@@ -15,8 +15,8 @@ Giving an AI agent direct OAuth access to Google Calendar opens your entire cale
 * **Source calendars stay read-only.** `appsscript.json` requests `calendar.readonly`. Even if someone shares a calendar with full edit rights, Google blocks any write back to your original Google calendars. You can also aggregate external HTTPS `.ics` feeds from Outlook, iCloud, or Fastmail (with SSRF checks).
 * **Four independent time windows.** You decide separately how far back or ahead callers can read and write: `read_past_days`, `read_future_days`, `write_past_days`, and `write_future_days`. Each accepts `0` (for past), `7`, `14`, `30`, `60`, `90`, `365`, or `"all"` (`-1`, capped at 1095 days to avoid GAS timeouts).
 * **Switchable edit mode.**
-  * `direct_write` (default): Contributors can update or delete virtual events directly inside the `Virtual_Events` sandbox (`V`), keeping your view clean without cancelled cards while all snapshots stay recorded in `Audit_Log`.
-  * `append_tombstone` (optional): Marks rescheduled entries `[已取消]` (`STATUS:CANCELLED` in `.ics`, `#9E9E9E` in Web UI) and appends a new row linked via `parent_event_id`; restricts deletes to `owner` keys.
+  * `direct_write` (default): Contributors can update or delete virtual events directly inside the `Virtual_Events` sandbox, keeping your view clean without cancelled cards while all snapshots stay recorded in `Audit_Log`.
+  * `append_tombstone` (optional): Marks rescheduled entries `[CANCELLED]` (`STATUS:CANCELLED` in `.ics`, `#9E9E9E` in Web UI) and appends a new row linked via `parent_event_id`; restricts deletes to `owner` keys.
 * **Key security without slow hashes.** Keys are 256-bit random strings stored as HMAC-SHA-512 hashes with a Script Properties pepper, verified in constant time, rate-limited on repeated failures, and invalidated immediately on Sheet edits.
 
 ## Who Uses What
@@ -62,7 +62,7 @@ Aeonics/
 │   ├── Aeonics_AllInOne.gs       # Paste into Code.gs
 │   ├── WebUI.html                # Paste into WebUI.html
 │   ├── appsscript.json           # Default minimal calendar.readonly OAuth manifest
-│   └── appsscript.mirror.json    # Optional manifest with calendar scope for Z-mirror
+│   └── appsscript.mirror.json    # Optional manifest with calendar scope for bidirectional Google Calendar sync
 ├── docs/
 │   └── SPEC.md                   # System architecture and field spec
 ├── proxy/
@@ -78,8 +78,8 @@ Aeonics/
 │   ├── ConfigService.js          # System_Config read/write, window & SSRF validation
 │   ├── AuditService.js           # Synchronous Audit_Log writer with key redaction
 │   ├── AuthService.js            # 256-bit key gen, HMAC-SHA-512, constant-time verify
-│   ├── CalendarSourceService.js  # Google Calendar + HTTPS .ics read-only aggregation (skips Z-mirror)
-│   ├── MirrorService.js          # Optional one-way V -> Z Google Calendar mirror (Fail-Soft)
+│   ├── CalendarSourceService.js  # Google Calendar + HTTPS .ics read-only aggregation (auto-skips the sync calendar)
+│   ├── MirrorService.js          # Optional bidirectional Google Calendar sync (Pull-Diff + Fail-Soft)
 │   ├── EventEngine.js            # Window guard, dedup, overbooking, tombstone/direct edit
 │   ├── ArchiverService.js        # Phase 4 daily archiver & Audit_Log row-count rotation
 │   ├── IcsBuilder.js             # RFC 5545 .ics builder (CANCELLED status, folding, escaping)
@@ -92,7 +92,7 @@ Aeonics/
 │   ├── phase1.test.js            # Storage, config, audit, and auth tests
 │   ├── phase2.test.js            # Engine, aggregation, ICS, and RBAC API tests
 │   ├── phase3.test.js            # Web UI RPC, first-run wizard, and security checks
-│   └── phase4.test.js            # V -> Z one-way mirror, Fail-Soft logging, and Phase 4 archiver tests
+│   └── phase4.test.js            # Bidirectional sync, Fail-Soft logging, and Phase 4 archiver tests
 ├── LICENSE                       # GNU AGPL-3.0
 ├── .clasp.json.example
 └── .gitignore
@@ -105,7 +105,7 @@ Aeonics/
 2. Paste [dist-gas/Aeonics_AllInOne.gs](dist-gas/Aeonics_AllInOne.gs) into `Code.gs`.
 3. Click **+** → **HTML**, name it `WebUI`, and paste [dist-gas/WebUI.html](dist-gas/WebUI.html).
 4. *(Recommended)* In **Project Settings → Show "appsscript.json" manifest file in editor**, replace it with [dist-gas/appsscript.json](dist-gas/appsscript.json) so OAuth is locked to `calendar.readonly`.
-5. Select `init` in the toolbar and click **Run** (this creates all 5 sheets, generates the 256-bit pepper, and installs the `onEdit` trigger).
+5. Select `init` in the toolbar and click **Run** (this creates the `Info` guide + 5 data sheets, generates the 256-bit pepper, and installs the `onEdit` trigger).
 
 *(If you use `clasp`, copy `.clasp.json.example` to `.clasp.json`, run `clasp push` from `src/`, and run `init` once.)*
 
@@ -128,7 +128,7 @@ Open that `/exec` URL in your browser. Because no keys exist yet, the **First-Ru
 
 ## API Quick Examples (For AI Agents & Scripts)
 
-Humans do not need to send raw JSON by hand—these `POST` requests are for AI agents, MCP tools, or scripts like n8n (and humans will use the Phase 3 FullCalendar Web UI).
+Humans do not need to send raw JSON by hand—these `POST` requests are for AI agents, MCP tools, or scripts like n8n (humans can use the FullCalendar Web UI directly).
 
 **Subscribe to the `.ics` feed (Rainlendar / Apple Calendar):**
 

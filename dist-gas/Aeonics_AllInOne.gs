@@ -202,7 +202,7 @@ const EVENT_STATUS = Object.freeze({
 const EVENT_DEFAULTS = Object.freeze({
   DEFAULT_COLOR: '#1A73E8',
   CANCELLED_COLOR: '#9E9E9E',
-  CANCELLED_PREFIX: '[已取消] ',
+  CANCELLED_PREFIX: '[CANCELLED] ',
 });
 
 /** @const {Object<string, number>} 系統安全硬性邊界 */
@@ -2353,7 +2353,7 @@ function mirrorCreateToCalendar_(virtualEvent, config) {
 /**
  * 依修改模式同步改期／調整至專屬副日曆 Z。
  * - direct_write：原地更新舊事件標題與時間（找不到時補建一筆）。
- * - append_tombstone：將舊事件標為 [已取消] 並改為灰色，再於 Z 建立新版行程。
+ * - append_tombstone：將舊事件標為 [CANCELLED] 並改為灰色，再於 Z 建立新版行程。
  *
  * @param {Object} oldEvent 原虛擬事件
  * @param {Object} newEvent 新版（或原地更新後）虛擬事件
@@ -2435,7 +2435,7 @@ function mirrorRescheduleOnCalendar_(oldEvent, newEvent, mode, config) {
       };
     }
 
-    // append_tombstone：將 Z 上舊事件標成 [已取消] + 灰色，並建立新版
+    // append_tombstone：將 Z 上舊事件標成 [CANCELLED] + 灰色，並建立新版
     if (existing) {
       const cancelledTitle =
         oldEvent.title.indexOf(EVENT_DEFAULTS.CANCELLED_PREFIX) === 0
@@ -2850,7 +2850,7 @@ function syncMirrorChangesFromCalendar_(config, forceSync) {
  * 1. 時間窗口強制校驗：start_iso 必須落於 [now, now + window_days]，否則回傳 RANGE_REJECTED。
  * 2. 情境 A（完全重複請求）：同起訖時間＋同標題之 active 事件直接攔截，回傳既有 event_id（DEDUP_BLOCKED）。
  * 3. 情境 B（同時段不同標題）：允許並存（Overbooking）。
- * 4. 情境 C（調整既有行程）：同一 Lock 內原子化作廢舊筆（[已取消] + #9E9E9E + 關通知）＋建立新筆（parent_event_id）。
+ * 4. 情境 C（調整既有行程）：同一 Lock 內原子化作廢舊筆（[CANCELLED] + #9E9E9E + 關通知）＋建立新筆（parent_event_id）。
  * 5. Owner 實體刪除（標記 deleted 並保留稽核軌跡）。
  */
 
@@ -3002,7 +3002,7 @@ function listActiveVirtualEvents_(forceRefresh) {
   const pastMs = resolveEffectiveDays_(config.read_past_days) * 24 * 60 * 60 * 1000;
   const futureMs = resolveEffectiveDays_(config.read_future_days) * 24 * 60 * 60 * 1000;
   const windowEndMs = nowMs + futureMs;
-  // 近期作廢事件至少保留過去 24 小時（或依 read_past_days 延伸），方便 Web UI 與 .ics 顯示 [已取消] 標記
+  // 近期作廢事件至少保留過去 24 小時（或依 read_past_days 延伸），方便 Web UI 與 .ics 顯示 [CANCELLED] 標記
   const minVisibleMs = nowMs - Math.max(24 * 60 * 60 * 1000, pastMs);
 
   const { events } = readAllVirtualEventsFromSheet_();
@@ -3252,7 +3252,7 @@ function createVirtualEvent_(input, actorKeyName) {
 }
 
 /**
- * 調整既有虛擬行程（情境 C：原子化作廢舊筆 [已取消]＋建立帶 parent_event_id 新筆）。
+ * 調整既有虛擬行程（情境 C：原子化作廢舊筆 [CANCELLED]＋建立帶 parent_event_id 新筆）。
  *
  * @param {Object} input 調整內容（event_id, title?, start_iso, end_iso, color?）
  * @param {string} actorKeyName 操作來源 Key 名稱
@@ -3347,7 +3347,7 @@ function rescheduleVirtualEvent_(input, actorKeyName) {
     const nowIso = new Date().toISOString();
     const beforeSnapshot = toPublicVirtualEvent_(oldEvent);
 
-    // 依系統設定切換修改模式：direct_write 原地覆蓋更新，append_tombstone 保留 [已取消] 版本鏈
+    // 依系統設定切換修改模式：direct_write 原地覆蓋更新，append_tombstone 保留 [CANCELLED] 版本鏈
     if (config.mutation_mode === MUTATION_MODES.DIRECT_WRITE) {
       const directUpdated = Object.assign({}, oldEvent, {
         title: clean.title,
@@ -3392,7 +3392,7 @@ function rescheduleVirtualEvent_(input, actorKeyName) {
       };
     }
 
-    // append_tombstone 模式：1. 原事件標記為 superseded（[已取消] + 灰色 + 關通知）
+    // append_tombstone 模式：1. 原事件標記為 superseded（[CANCELLED] + 灰色 + 關通知）
     const cancelledTitle =
       oldEvent.title.indexOf(EVENT_DEFAULTS.CANCELLED_PREFIX) === 0
         ? oldEvent.title
@@ -3605,7 +3605,7 @@ function deleteVirtualEvent_(eventId, actorKeyName, actorRole) {
  *
  * 規範重點：
  * 1. 所有 DTSTAMP 與時段時間採標準 UTC（YYYYMMDDTHHMMSSZ），全天事件採 VALUE=DATE。
- * 2. 作廢（superseded）事件強制輸出 STATUS:CANCELLED、TRANSP:TRANSPARENT、SEQUENCE:2 與 [已取消] 前綴。
+ * 2. 作廢（superseded）事件強制輸出 STATUS:CANCELLED、TRANSP:TRANSPARENT、SEQUENCE:2 與 [CANCELLED] 前綴。
  * 3. 嚴格執行 RFC 5545 特殊字元跳脫與 75 字元折行（CRLF + 單空白），確保 Rainlendar / iOS / Google Calendar 高度相容。
  */
 
@@ -4135,7 +4135,7 @@ function buildAiAgentPrompt_(webAppUrl, contributorKey, config) {
   lines.push('## 排程工作守則');
   lines.push('- 只有在我明確要求排程或調整時才寫入，不要自行新增未經確認的行程；標題或時間不明確時，先問我再動手。');
   lines.push('- 系統支援 `title`、`start_iso`、`end_iso`、`location`（地點）、`description`（備註）、`is_all_day`（全天活動）；基於寄信資安防護，不支援自動寄發邀請人（`guests`）。');
-  lines.push('- 建立前先呼叫 `list_events` 查重（檢查空檔與衝突時僅以 `status === "active"` 為準，忽略 `status === "superseded"` 的 `[已取消]` 留痕紀錄）。');
+  lines.push('- 建立前先呼叫 `list_events` 查重（檢查空檔與衝突時僅以 `status === "active"` 為準，忽略 `status === "superseded"` 的 `[CANCELLED]` 留痕紀錄）。');
   lines.push('- 建立或調整完成後，再呼叫 `list_events` 驗證結果，並回報標題、起訖時間與 `event_id`。');
   lines.push('- `event_id` 開頭為 `src_` 或 `ext_` 的是唯讀原始日曆，嚴禁嘗試修改或刪除。');
   lines.push('- 時間必須落在 API 回傳的允許讀寫窗口內；若收到 `RANGE_REJECTED` 請直接告知我，不要反覆重試。');

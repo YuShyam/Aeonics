@@ -100,7 +100,7 @@ function mirrorCreateToCalendar_(virtualEvent, config) {
 /**
  * 依修改模式同步改期／調整至專屬副日曆 Z。
  * - direct_write：原地更新舊事件標題與時間（找不到時補建一筆）。
- * - append_tombstone：將舊事件標為 [已取消] 並改為灰色，再於 Z 建立新版行程。
+ * - append_tombstone：將舊事件標為 [CANCELLED] 並改為灰色，再於 Z 建立新版行程。
  *
  * @param {Object} oldEvent 原虛擬事件
  * @param {Object} newEvent 新版（或原地更新後）虛擬事件
@@ -182,7 +182,7 @@ function mirrorRescheduleOnCalendar_(oldEvent, newEvent, mode, config) {
       };
     }
 
-    // append_tombstone：將 Z 上舊事件標成 [已取消] + 灰色，並建立新版
+    // append_tombstone：將 Z 上舊事件標成 [CANCELLED] + 灰色，並建立新版
     if (existing) {
       const cancelledTitle =
         oldEvent.title.indexOf(EVENT_DEFAULTS.CANCELLED_PREFIX) === 0

@@ -189,7 +189,7 @@ const EVENT_STATUS = Object.freeze({
 const EVENT_DEFAULTS = Object.freeze({
   DEFAULT_COLOR: '#1A73E8',
   CANCELLED_COLOR: '#9E9E9E',
-  CANCELLED_PREFIX: '[已取消] ',
+  CANCELLED_PREFIX: '[CANCELLED] ',
 });
 
 /** @const {Object<string, number>} 系統安全硬性邊界 */

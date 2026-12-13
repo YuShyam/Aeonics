@@ -179,7 +179,7 @@ describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日�
     assert.equal(sourceEvents.events.length, 1);
     assert.equal(sourceEvents.events[0].title, '固定週會');
 
-    // 3. append_tombstone 改期：Z 的舊事件應變成 [已取消] + 灰色，並建立新鏡像事件
+    // 3. append_tombstone 改期：Z 的舊事件應變成 [CANCELLED] + 灰色，並建立新鏡像事件
     const rescheduled = api.rescheduleVirtualEvent(
       {
         event_id: created.event.event_id,
@@ -192,7 +192,7 @@ describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日�
     );
     assert.equal(rescheduled.ok, true);
     assert.equal(mirrorCal._store.size, 2);
-    assert.equal(zFirst.title, '[已取消] AI 預約牙醫');
+    assert.equal(zFirst.title, '[CANCELLED] AI 預約牙醫');
     assert.equal(zFirst.color, globalThis.CalendarApp.EventColor.GRAY);
     const zSecond = mirrorCal._store.get(rescheduled.event.mirror_event_id);
     assert.equal(zSecond.title, 'AI 預約牙醫（改期）');
@@ -441,7 +441,7 @@ describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日�
     const activeListAfterTomb = api.listActiveVirtualEvents(true);
     const v1 = activeListAfterTomb.find((e) => e.event_id === ev1.event.event_id);
     assert.equal(v1.status, 'superseded');
-    assert.equal(v1.title, '[已取消] 待砍行程 A');
+    assert.equal(v1.title, '[CANCELLED] 待砍行程 A');
 
     // 模式 2：direct_write
     api.updateSystemConfig({ mutation_mode: 'direct_write' }, 'Owner_Test');
@@ -466,7 +466,7 @@ describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日�
     assert.ok(auditRows.some((r) => r[3] === api.AUDIT_ACTIONS.MIRROR_PULL_DELETE));
   });
 
-  it('Z <-> V 雙向拉取（新增與防呆）：共用 Z 直接新增行程應匯入 V 且不重複，並忽略 [已取消] 標記', () => {
+  it('Z <-> V 雙向拉取（新增與防呆）：共用 Z 直接新增行程應匯入 V 且不重複，並忽略 [CANCELLED] 標記', () => {
     const start = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
     const end = new Date(start.getTime() + 60 * 60 * 1000);
 
@@ -476,7 +476,7 @@ describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日�
     api.updateSystemConfig({ mirror_calendar_id: 'cal_shared_z' }, 'Owner_Test');
 
     const createdZ = sharedZ.createEvent('隊友直接新增會議', start, end);
-    sharedZ.createEvent('[已取消] 歷史保留卡片', start, end);
+    sharedZ.createEvent('[CANCELLED] 歷史保留卡片', start, end);
 
     const sync1 = api.syncMirrorChangesFromCalendar(api.getSystemConfig(true), true);
     assert.equal(sync1.ok, true);
@@ -488,7 +488,7 @@ describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日�
     assert.equal(imported.title, '隊友直接新增會議');
     assert.equal(imported.created_by_key, 'Z_CALENDAR_SYNC');
     assert.equal(
-      list1.some((e) => e.title === '[已取消] 歷史保留卡片'),
+      list1.some((e) => e.title === '[CANCELLED] 歷史保留卡片'),
       false
     );
 

@@ -124,7 +124,7 @@ describe('Phase 2: 防呆寫入引擎、跨平台唯讀聚合、ICS 與 JSON API
     assert.equal(activeList.length, 2);
   });
 
-  it('情境 C（原子改期）：舊事件應變 [已取消]+灰色+關通知，新事件指向 parent_event_id', () => {
+  it('情境 C（原子改期）：舊事件應變 [CANCELLED]+灰色+關通知，新事件指向 parent_event_id', () => {
     api.updateSystemConfig({ mutation_mode: 'append_tombstone' }, 'Owner_Main');
     const orig = api.createVirtualEvent(
       {
@@ -147,7 +147,7 @@ describe('Phase 2: 防呆寫入引擎、跨平台唯讀聚合、ICS 與 JSON API
 
     assert.equal(rescheduled.ok, true);
     assert.equal(rescheduled.superseded_event.status, 'superseded');
-    assert.equal(rescheduled.superseded_event.title, '[已取消] 專案檢討');
+    assert.equal(rescheduled.superseded_event.title, '[CANCELLED] 專案檢討');
     assert.equal(rescheduled.superseded_event.color, '#9E9E9E');
     assert.equal(rescheduled.superseded_event.notify_enabled, false);
 
@@ -275,7 +275,7 @@ describe('Phase 2: 防呆寫入引擎、跨平台唯讀聚合、ICS 與 JSON API
 
     assert.ok(ics.includes('BEGIN:VCALENDAR'));
     assert.ok(ics.includes('PRODID:-//Aeonics//Controlled Virtual Calendar Gateway//EN'));
-    assert.ok(ics.includes('SUMMARY:[已取消] 測試行程\\, 含逗號'));
+    assert.ok(ics.includes('SUMMARY:[CANCELLED] 測試行程\\, 含逗號'));
     assert.ok(ics.includes('STATUS:CANCELLED'));
     assert.ok(ics.includes('TRANSP:TRANSPARENT'));
     assert.ok(ics.includes('SEQUENCE:2'));
@@ -355,7 +355,7 @@ describe('Phase 2: 防呆寫入引擎、跨平台唯讀聚合、ICS 與 JSON API
     assert.equal(created.ok, true);
     const id = created.event.event_id;
 
-    // 原地更新：不產生 [已取消] 舊列
+    // 原地更新：不產生 [CANCELLED] 舊列
     const updated = postJson({
       key: contribKey,
       action: 'reschedule_event',

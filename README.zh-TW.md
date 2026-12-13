@@ -16,7 +16,7 @@ Aeonics 是架在原生行事曆與 AI Agent、外部工具之間的安全沙盒
 * **四象限獨立時間窗口**：讀取與寫入的過去／未來天數各自獨立，分別為 `read_past_days`、`read_future_days`、`write_past_days`、`write_future_days`。每個欄位都支援 `0`（僅過去欄位可用）、`7`、`14`、`30`、`60`、`90`、`365` 或 `"all"`（`-1`，底層設 1095 天保護上限避免 GAS 執行逾時）。
 * **可切換的虛擬行程修改模式**：
   * `direct_write`（預設）：因為寫入都隔離在試算表暫存層、不碰原本的日曆，預設讓 `contributor` 直接修改或刪除排程，畫面乾淨不留取消卡片（每次異動仍會完整寫進 `Audit_Log`）。
-  * `append_tombstone`（選配）：若團隊想在日曆上保留每次改期軌跡，可切換此模式把舊筆標成 `[已取消]`（`.ics` 標 `STATUS:CANCELLED`、Web UI 顯灰），且限定只有 `owner` 能刪除。
+  * `append_tombstone`（選配）：若團隊想在日曆上保留每次改期軌跡，可切換此模式把舊筆標成 `[CANCELLED]`（`.ics` 標 `STATUS:CANCELLED`、Web UI 顯灰），且限定只有 `owner` 能刪除。
 * **金鑰安全與即時撤銷**：金鑰為 256-bit 隨機字串，試算表內只存結合 Script Properties `pepper` 的 HMAC-SHA-512 雜湊，驗證採固定時間比對、支援失敗次數鎖定（429），在 Sheet 修改 `Access_Keys` 會立即清掉快取。
 
 ## 誰用什麼介面？
@@ -105,7 +105,7 @@ Aeonics/
 2. 把 [dist-gas/Aeonics_AllInOne.gs](dist-gas/Aeonics_AllInOne.gs) 全選貼進 `Code.gs`。
 3. 點左側「檔案 ＋ → HTML」，命名 **`WebUI`**，貼進 [dist-gas/WebUI.html](dist-gas/WebUI.html)。
 4. （建議）到「專案設定 → 勾選在編輯器中顯示『appsscript.json』資訊清單檔案」，貼入 [dist-gas/appsscript.json](dist-gas/appsscript.json) 把 Google 日曆鎖成唯讀權限。
-5. 上方工具列選 `init` 按 **「執行」**，自動建好 5 張分頁、Pepper 與 `onEdit` 觸發器。
+5. 上方工具列選 `init` 按 **「執行」**，自動建好 `Info` 指南與 5 張資料表、Pepper 與 `onEdit` 觸發器。
 
 *(若熟悉 `clasp`，也可複製 `.clasp.json.example` 成 `.clasp.json` 直接從 `src/` 執行 `clasp push`，再執行一次 `init`。)*
 
@@ -128,7 +128,7 @@ Aeonics/
 
 ## API 呼叫範例（給 AI Agent 與自動化腳本）
 
-人類日常不需要自己手打 JSON——底下的 `POST` 範例是給 Claude、GPT、n8n 或其他腳本呼叫用的（人直接操作日曆會走 Phase 3 的 FullCalendar 網頁介面）。
+人類日常不需要自己手打 JSON——底下的 `POST` 範例是給 Claude、GPT、n8n 或其他腳本呼叫用的（人直接操作日曆用 FullCalendar 網頁介面即可）。
 
 **訂閱 `.ics`（Rainlendar 或其他日曆軟體）：**
 
@@ -150,7 +150,7 @@ GET https://script.google.com/macros/s/<DEPLOY_ID>/exec?format=ics&key=<readonly
 }
 ```
 
-**AI Agent 調整行程（依 `mutation_mode` 決定留存 `[已取消]` 或原地修改）：**
+**AI Agent 調整行程（依 `mutation_mode` 決定留存 `[CANCELLED]` 或原地修改）：**
 
 ```json
 {
@@ -185,7 +185,7 @@ node --test tests/phase1.test.js tests/phase2.test.js tests/phase3.test.js tests
 * [x] **Phase 1**：試算表結構、`System_Config`、同步 `Audit_Log`、HMAC-SHA-512 + Pepper 驗證、`onEdit` 即時清快取。
 * [x] **Phase 2**：四象限時間窗口、可切換留痕／直改模式、跨平台唯讀聚合、`.ics` 訂閱出口、JSON API。
 * [x] **Phase 3**：FullCalendar v6 Web UI（樂觀更新、拖曳改期、Owner 設定面板）。
-* [x] **Phase 4**：每日過期歸檔排程（`ArchiverService`）、`Audit_Log` 按筆數輪替、舊表第 12 欄自動補齊。
+* [x] **Phase 4**：每日過期歸檔排程（`ArchiverService`）、`Audit_Log` 按筆數輪替、舊表新欄位自動補齊。
 * [x] **選配 Google 日曆雙向同步**：透過 `MirrorService` 隨需拉取比對 + `appsscript.mirror.json` 與指定的專屬／共用 Google 日曆雙向同步，網頁與 App 編修可即時回寫，同時保留原受保護日曆唯讀（未來自架 OCI 託管版將再評估支援原生 CalDAV 雙向同步）。
 
 ## 授權與贊助

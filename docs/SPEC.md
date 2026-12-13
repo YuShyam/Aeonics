@@ -57,7 +57,7 @@ flowchart LR
    * 外部平台（Outlook / iCloud / Fastmail）透過 HTTPS `.ics` 訂閱只讀進來，並做 SSRF 檢查（禁止 HTTP 與本機／內網 IP）。
 2. **可切換的虛擬行程修改策略（`mutation_mode`）**：
    * **`direct_write`（預設）**：因為寫入皆隔離於試算表暫存層，預設允許 `contributor` 直接改寫或刪除排程，維持日曆畫面簡潔；變更前後快照仍同步寫進 `Audit_Log`。
-   * **`append_tombstone`（選配）**：改期時在同一個 `ScriptLock` 內把舊筆標成 `superseded`（標題加 `[已取消] `、顏色 `#9E9E9E`、關閉通知），並建一筆帶 `parent_event_id` 的新紀錄。此模式下僅 `owner` 可刪除。
+   * **`append_tombstone`（選配）**：改期時在同一個 `ScriptLock` 內把舊筆標成 `superseded`（標題加 `[CANCELLED] `、顏色 `#9E9E9E`、關閉通知），並建一筆帶 `parent_event_id` 的新紀錄。此模式下僅 `owner` 可刪除。
 3. **四象限獨立時間窗口**：
    * `read_past_days`（預設 `0`）、`read_future_days`（預設 `14`）、`write_past_days`（預設 `0`）、`write_future_days`（預設 `14`）。
    * 各欄位都支援 `0`（僅過去欄位）、`7`、`14`、`30`、`60`、`90`、`365` 或 `-1`（代表 `"all"`，技術保護上限 1095 天）。
@@ -105,7 +105,7 @@ flowchart LR
 | `doPost(e)` 讀不到自訂 HTTP Header 且需 `Content-Length` | 無法直接用 `Authorization: Bearer`，且無長度管線會回 411 | 預設金鑰放 JSON Body（帶明確 `Content-Length`）；若平台密鑰只支援 Query/Bearer，可選配開啟 `allow_post_query_key`（僅限非 `owner` 金鑰）或使用 `proxy/cloudflare-worker-proxy.js` |
 | Web App 回應固定先 302 轉導 | 未開轉導的客戶端會拿到 302 | 客戶端需開啟跟隨轉導（例如 `curl -L`） |
 | GAS 不支援 WebDAV HTTP 方法 | 無法在 GAS 上實作 CalDAV 雙向同步 | 日曆軟體一律走唯讀 `.ics`，AI 與寫入走 JSON POST / Web UI |
-| `.ics` 顏色屬性各軟體支援度不一 | 灰色標記在部分 App 看不到 | 靠標題 `[已取消] ` 前綴 + `STATUS:CANCELLED` + `TRANSP:TRANSPARENT` + `SEQUENCE:2` |
+| `.ics` 顏色屬性各軟體支援度不一 | 灰色標記在部分 App 看不到 | 靠標題 `[CANCELLED] ` 前綴 + `STATUS:CANCELLED` + `TRANSP:TRANSPARENT` + `SEQUENCE:2` |
 | Google Calendar 抓外部 `.ics` 慢 | 可能延遲 12～24 小時才更新 | 改用 Phase 3 Web UI 即時看，或啟用選配的「專屬／共用副日曆 Z 雙向同步」 |
 
 ---

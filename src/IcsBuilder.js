@@ -3,7 +3,7 @@
  *
  * 規範重點：
  * 1. 所有 DTSTAMP 與時段時間採標準 UTC（YYYYMMDDTHHMMSSZ），全天事件採 VALUE=DATE。
- * 2. 作廢（superseded）事件強制輸出 STATUS:CANCELLED、TRANSP:TRANSPARENT、SEQUENCE:2 與 [已取消] 前綴。
+ * 2. 作廢（superseded）事件強制輸出 STATUS:CANCELLED、TRANSP:TRANSPARENT、SEQUENCE:2 與 [CANCELLED] 前綴。
  * 3. 嚴格執行 RFC 5545 特殊字元跳脫與 75 字元折行（CRLF + 單空白），確保 Rainlendar / iOS / Google Calendar 高度相容。
  */
 

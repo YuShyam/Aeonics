@@ -5,7 +5,7 @@
  * 1. 時間窗口強制校驗：start_iso 必須落於 [now, now + window_days]，否則回傳 RANGE_REJECTED。
  * 2. 情境 A（完全重複請求）：同起訖時間＋同標題之 active 事件直接攔截，回傳既有 event_id（DEDUP_BLOCKED）。
  * 3. 情境 B（同時段不同標題）：允許並存（Overbooking）。
- * 4. 情境 C（調整既有行程）：同一 Lock 內原子化作廢舊筆（[已取消] + #9E9E9E + 關通知）＋建立新筆（parent_event_id）。
+ * 4. 情境 C（調整既有行程）：同一 Lock 內原子化作廢舊筆（[CANCELLED] + #9E9E9E + 關通知）＋建立新筆（parent_event_id）。
  * 5. Owner 實體刪除（標記 deleted 並保留稽核軌跡）。
  */
 
@@ -157,7 +157,7 @@ function listActiveVirtualEvents_(forceRefresh) {
   const pastMs = resolveEffectiveDays_(config.read_past_days) * 24 * 60 * 60 * 1000;
   const futureMs = resolveEffectiveDays_(config.read_future_days) * 24 * 60 * 60 * 1000;
   const windowEndMs = nowMs + futureMs;
-  // 近期作廢事件至少保留過去 24 小時（或依 read_past_days 延伸），方便 Web UI 與 .ics 顯示 [已取消] 標記
+  // 近期作廢事件至少保留過去 24 小時（或依 read_past_days 延伸），方便 Web UI 與 .ics 顯示 [CANCELLED] 標記
   const minVisibleMs = nowMs - Math.max(24 * 60 * 60 * 1000, pastMs);
 
   const { events } = readAllVirtualEventsFromSheet_();
@@ -407,7 +407,7 @@ function createVirtualEvent_(input, actorKeyName) {
 }
 
 /**
- * 調整既有虛擬行程（情境 C：原子化作廢舊筆 [已取消]＋建立帶 parent_event_id 新筆）。
+ * 調整既有虛擬行程（情境 C：原子化作廢舊筆 [CANCELLED]＋建立帶 parent_event_id 新筆）。
  *
  * @param {Object} input 調整內容（event_id, title?, start_iso, end_iso, color?）
  * @param {string} actorKeyName 操作來源 Key 名稱
@@ -502,7 +502,7 @@ function rescheduleVirtualEvent_(input, actorKeyName) {
     const nowIso = new Date().toISOString();
     const beforeSnapshot = toPublicVirtualEvent_(oldEvent);
 
-    // 依系統設定切換修改模式：direct_write 原地覆蓋更新，append_tombstone 保留 [已取消] 版本鏈
+    // 依系統設定切換修改模式：direct_write 原地覆蓋更新，append_tombstone 保留 [CANCELLED] 版本鏈
     if (config.mutation_mode === MUTATION_MODES.DIRECT_WRITE) {
       const directUpdated = Object.assign({}, oldEvent, {
         title: clean.title,
@@ -547,7 +547,7 @@ function rescheduleVirtualEvent_(input, actorKeyName) {
       };
     }
 
-    // append_tombstone 模式：1. 原事件標記為 superseded（[已取消] + 灰色 + 關通知）
+    // append_tombstone 模式：1. 原事件標記為 superseded（[CANCELLED] + 灰色 + 關通知）
     const cancelledTitle =
       oldEvent.title.indexOf(EVENT_DEFAULTS.CANCELLED_PREFIX) === 0
         ? oldEvent.title
