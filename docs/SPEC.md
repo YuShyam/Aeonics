@@ -92,8 +92,8 @@ flowchart LR
    * `log_id`, `timestamp`, `actor_key_name`, `action_type` (`CREATE`, `AUTO_RESCHEDULE`, `DIRECT_UPDATE`, `DEDUP_BLOCKED`, `RANGE_REJECTED`, `OWNER_DELETE`, `DIRECT_DELETE`, `DAILY_ARCHIVE`, `AUTH_FAILED`, `LOCK_TIMEOUT`, `CONFIG_UPDATED`, `KEY_CREATED`, `KEY_REVOKED`, `MIRROR_SYNC_ERROR`, `MIRROR_PULL_CREATE`, `MIRROR_PULL_UPDATE`, `MIRROR_PULL_DELETE`), `target_event_id`, `before_snapshot`, `after_snapshot`, `result_status`, `remark`
 3. **`Access_Keys`**
    * `key_name`, `key_hash`（HMAC-SHA-512(pepper, key)，128 hex，不存明文）, `key_prefix`（前 11 碼供辨識）, `role` (`readonly` / `contributor` / `owner`), `is_active`, `expires_at`, `created_at`
-4. **`System_Config`**（11 項設定）
-   * `selected_calendar_ids`, `external_ics_urls`, `read_past_days`, `read_future_days`, `write_past_days`, `write_future_days`, `mutation_mode`, `timezone`, `audit_max_rows` (預設 20,000), `audit_keep_rows` (預設 5,000), `mirror_calendar_id` (選配 Z 雙向同步目標 ID，預設空字串)
+4. **`System_Config`**（12 項設定）
+   * `selected_calendar_ids`, `external_ics_urls`, `read_past_days`, `read_future_days`, `write_past_days`, `write_future_days`, `mutation_mode`, `allow_post_query_key` (預設 `false`), `timezone`, `audit_max_rows` (預設 20,000), `audit_keep_rows` (預設 5,000), `mirror_calendar_id` (選配 Z 雙向同步目標 ID，預設空字串)
 5. **`Archived_Events`**（12 欄）
    * 欄位與 `Virtual_Events` 相同（含 `mirror_event_id`），供 Phase 4 每日歸檔搬移過期與已刪除行程。
 
@@ -104,7 +104,7 @@ flowchart LR
 | 平台／協議限制 | 實際影響 | Aeonics 處理方式 |
 | :--- | :--- | :--- |
 | GAS `ContentService` 永遠回 HTTP 200 | 呼叫端不能只看 HTTP 狀態碼 | 統一回傳 JSON 信封 `{ ok, status, timestamp, ... }` |
-| `doPost(e)` 讀不到自訂 HTTP Header | 無法使用 `Authorization: Bearer ...` | 高權限金鑰一律放在 POST JSON Body 內 |
+| `doPost(e)` 讀不到自訂 HTTP Header 且需 `Content-Length` | 無法直接用 `Authorization: Bearer`，且無長度管線會回 411 | 預設金鑰放 JSON Body（帶明確 `Content-Length`）；若平台密鑰只支援 Query/Bearer，可選配開啟 `allow_post_query_key`（僅限非 `owner` 金鑰）或使用 `proxy/cloudflare-worker-proxy.js` |
 | Web App 回應固定先 302 轉導 | 未開轉導的客戶端會拿到 302 | 客戶端需開啟跟隨轉導（例如 `curl -L`） |
 | GAS 不支援 WebDAV HTTP 方法 | 無法在 GAS 上實作 CalDAV 雙向同步 | 日曆軟體一律走唯讀 `.ics`，AI 與寫入走 JSON POST / Web UI |
 | `.ics` 顏色屬性各軟體支援度不一 | 灰色標記在部分 App 看不到 | 靠標題 `[已取消] ` 前綴 + `STATUS:CANCELLED` + `TRANSP:TRANSPARENT` + `SEQUENCE:2` |

@@ -181,6 +181,21 @@ function validateConfigPatch(patch, currentConfig) {
         return { valid: false, error: 'mirror_calendar_id 必須為字串。' };
       }
       sanitized[key] = val.trim();
+    } else if (key === 'allow_post_query_key') {
+      if (typeof val === 'boolean') {
+        sanitized[key] = val;
+      } else if (typeof val === 'string') {
+        const lowerBool = val.trim().toLowerCase();
+        if (lowerBool === 'true') {
+          sanitized[key] = true;
+        } else if (lowerBool === 'false') {
+          sanitized[key] = false;
+        } else {
+          return { valid: false, error: 'allow_post_query_key 必須為布林值 true 或 false。' };
+        }
+      } else {
+        return { valid: false, error: 'allow_post_query_key 必須為布林值 true 或 false。' };
+      }
     } else if (key === 'timezone') {
       if (typeof val !== 'string' || !TIMEZONE_PATTERN_.test(val.trim())) {
         return { valid: false, error: 'timezone 格式不合法（例：Asia/Taipei）。' };
@@ -278,6 +293,14 @@ function parseConfigValue_(key, rawValue) {
       : MUTATION_MODES.APPEND_TOMBSTONE;
   }
 
+  if (key === 'allow_post_query_key') {
+    if (typeof rawValue === 'boolean') {
+      return rawValue;
+    }
+    const lower = String(rawValue || '').trim().toLowerCase();
+    return lower === 'true';
+  }
+
   return String(rawValue || DEFAULT_CONFIG[key] || '').trim();
 }
 
@@ -310,6 +333,7 @@ function getSystemConfig(forceRefresh) {
     write_past_days: DEFAULT_CONFIG.write_past_days,
     write_future_days: DEFAULT_CONFIG.write_future_days,
     mutation_mode: DEFAULT_CONFIG.mutation_mode,
+    allow_post_query_key: DEFAULT_CONFIG.allow_post_query_key,
     timezone: DEFAULT_CONFIG.timezone,
     audit_max_rows: DEFAULT_CONFIG.audit_max_rows,
     audit_keep_rows: DEFAULT_CONFIG.audit_keep_rows,
@@ -479,6 +503,15 @@ function updateSystemConfig(patch, actorKeyName) {
         '已啟用 V <-> Z 雙向同步副日曆（支援共用日曆）：請確認 appsscript.json 已使用包含 calendar 讀寫權限的版本（dist-gas/appsscript.mirror.json），並建議使用獨立共用／副日曆專門協作 AI 行程。'
       );
     }
+  }
+
+  if (
+    updatedConfig.allow_post_query_key === true &&
+    Object.prototype.hasOwnProperty.call(patch, 'allow_post_query_key')
+  ) {
+    warnings.push(
+      '已開啟 POST URL Query 金鑰傳遞（allow_post_query_key=true）：建議僅核發一把可隨時撤銷的專用 contributor 金鑰給 Muse 等平台，且 owner 管理員金鑰仍會被系統強制封鎖於 URL 之外。'
+    );
   }
 
   return buildApiEnvelope(true, 200, {

@@ -178,6 +178,7 @@ const DEFAULT_CONFIG = Object.freeze({
   write_past_days: 0,
   write_future_days: 14,
   mutation_mode: MUTATION_MODES.APPEND_TOMBSTONE,
+  allow_post_query_key: false,
   timezone: 'Asia/Taipei',
   audit_max_rows: 20000,
   audit_keep_rows: 5000,
@@ -219,6 +220,7 @@ const CONFIG_DESCRIPTIONS = Object.freeze({
   write_past_days: '允許補登或修改的過去天數（0 代表不允許補登過去，或填天數 / -1 代表全部）',
   write_future_days: '允許寫入的未來天數上限（7、14、30、60、90、365 或 -1 代表全部）',
   mutation_mode: '虛擬行程修改模式：append_tombstone（舊筆標 [已取消] 留痕）或 direct_write（直接改刪）',
+  allow_post_query_key: '選配：是否允許 POST 從 URL Query (?key=...) 讀取 readonly/contributor 金鑰（預設 FALSE；僅建議在 Muse/Zapier 等無法把密鑰注入 JSON Body 的平台開啟，owner 金鑰仍永遠禁止走 URL）',
   timezone: '系統預設時區（IANA 格式，例如 Asia/Taipei）',
   audit_max_rows: 'Audit_Log 觸發自動歸檔輪替的列數上限',
   audit_keep_rows: 'Audit_Log 輪替後在主表保留的最新列數',
@@ -1057,6 +1059,21 @@ function validateConfigPatch(patch, currentConfig) {
         return { valid: false, error: 'mirror_calendar_id 必須為字串。' };
       }
       sanitized[key] = val.trim();
+    } else if (key === 'allow_post_query_key') {
+      if (typeof val === 'boolean') {
+        sanitized[key] = val;
+      } else if (typeof val === 'string') {
+        const lowerBool = val.trim().toLowerCase();
+        if (lowerBool === 'true') {
+          sanitized[key] = true;
+        } else if (lowerBool === 'false') {
+          sanitized[key] = false;
+        } else {
+          return { valid: false, error: 'allow_post_query_key 必須為布林值 true 或 false。' };
+        }
+      } else {
+        return { valid: false, error: 'allow_post_query_key 必須為布林值 true 或 false。' };
+      }
     } else if (key === 'timezone') {
       if (typeof val !== 'string' || !TIMEZONE_PATTERN_.test(val.trim())) {
         return { valid: false, error: 'timezone 格式不合法（例：Asia/Taipei）。' };
@@ -1154,6 +1171,14 @@ function parseConfigValue_(key, rawValue) {
       : MUTATION_MODES.APPEND_TOMBSTONE;
   }
 
+  if (key === 'allow_post_query_key') {
+    if (typeof rawValue === 'boolean') {
+      return rawValue;
+    }
+    const lower = String(rawValue || '').trim().toLowerCase();
+    return lower === 'true';
+  }
+
   return String(rawValue || DEFAULT_CONFIG[key] || '').trim();
 }
 
@@ -1186,6 +1211,7 @@ function getSystemConfig(forceRefresh) {
     write_past_days: DEFAULT_CONFIG.write_past_days,
     write_future_days: DEFAULT_CONFIG.write_future_days,
     mutation_mode: DEFAULT_CONFIG.mutation_mode,
+    allow_post_query_key: DEFAULT_CONFIG.allow_post_query_key,
     timezone: DEFAULT_CONFIG.timezone,
     audit_max_rows: DEFAULT_CONFIG.audit_max_rows,
     audit_keep_rows: DEFAULT_CONFIG.audit_keep_rows,
@@ -1355,6 +1381,15 @@ function updateSystemConfig(patch, actorKeyName) {
         '已啟用 V <-> Z 雙向同步副日曆（支援共用日曆）：請確認 appsscript.json 已使用包含 calendar 讀寫權限的版本（dist-gas/appsscript.mirror.json），並建議使用獨立共用／副日曆專門協作 AI 行程。'
       );
     }
+  }
+
+  if (
+    updatedConfig.allow_post_query_key === true &&
+    Object.prototype.hasOwnProperty.call(patch, 'allow_post_query_key')
+  ) {
+    warnings.push(
+      '已開啟 POST URL Query 金鑰傳遞（allow_post_query_key=true）：建議僅核發一把可隨時撤銷的專用 contributor 金鑰給 Muse 等平台，且 owner 管理員金鑰仍會被系統強制封鎖於 URL 之外。'
+    );
   }
 
   return buildApiEnvelope(true, 200, {
@@ -3815,6 +3850,7 @@ function buildAiAgentPrompt(webAppUrl, contributorKey, config) {
   lines.push('- 查詢可用空檔或判斷時段衝突時，僅以 `status === "active"` 的行程為準，請忽略 `status === "superseded"`（`[已取消]`）的作廢留痕紀錄。');
   lines.push('- `event_id` 開頭為 `src_` 或 `ext_` 的行程是唯讀原始日曆，禁止嘗試修改或刪除。');
   lines.push('- 若收到 `RANGE_REJECTED` 代表超出時間窗口，請直接告知使用者而非反覆重試。');
+  lines.push('- 送出 POST 請求時務必包含明確的 `Content-Length`（例如使用標準 HTTP 函式庫或 `curl -d`），避免 Google 伺服器回傳 `HTTP 411 Length Required`。');
 
   return lines.join('\n');
 }
@@ -4479,7 +4515,28 @@ function doPost(e) {
       );
     }
 
-    const rawKey = typeof body.key === 'string' ? body.key : '';
+    let rawKey = typeof body.key === 'string' ? body.key.trim() : '';
+    let keyFromQuery = false;
+    const queryKey =
+      e && e.parameter && typeof e.parameter.key === 'string' ? e.parameter.key.trim() : '';
+    if (!rawKey && queryKey) {
+      const cfg = getSystemConfig(false);
+      if (cfg && cfg.allow_post_query_key === true) {
+        rawKey = queryKey;
+        keyFromQuery = true;
+      }
+    }
+
+    if (keyFromQuery && rawKey.indexOf('vcg_ow_') === 0) {
+      return jsonOutput_(
+        buildApiEnvelope(false, 403, {
+          error: 'OWNER_KEY_IN_QUERY_FORBIDDEN',
+          message:
+            '基於安全限制，owner 管理員金鑰嚴禁透過 URL Query 傳遞，請改用 JSON Body 或 Web UI。',
+        })
+      );
+    }
+
     const action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : '';
     const payload = body.payload && typeof body.payload === 'object' ? body.payload : {};
 

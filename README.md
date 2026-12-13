@@ -67,6 +67,8 @@ Aeonics/
 │   └── appsscript.mirror.json    # Optional manifest with calendar scope for Z-mirror
 ├── docs/
 │   └── SPEC.md                   # System architecture and field spec
+├── proxy/
+│   └── cloudflare-worker-proxy.js # Optional stateless Bearer-to-Body Worker template
 ├── scripts/
 │   └── bundle-gas.js             # Builds dist-gas/ from src/
 ├── src/                          # Modular GAS source (for clasp push)
@@ -164,7 +166,13 @@ GET https://script.google.com/macros/s/<DEPLOY_ID>/exec?format=ics&key=<readonly
 }
 ```
 
-> Note: GAS `ContentService` always returns HTTP `200`, and redirects once (`302`). Have your HTTP client follow redirects (e.g., `curl -L`) and read `ok` and `status` inside the JSON response body.
+> Note: GAS `ContentService` always returns HTTP `200`, redirects once (`302`), and requires an explicit `Content-Length` header on `POST` requests (otherwise Google returns `411 Length Required`). Have your HTTP client follow redirects (e.g., `curl -L`) and inspect `ok` and `status` in the JSON body.
+
+### Integrating Restricted AI Vaults (Muse, Make, Zapier, Custom GPTs)
+
+Some AI platforms only inject stored secrets into HTTP Headers (`Authorization: Bearer ...`) or URL Query (`?key=...`), not inside a JSON Body. Aeonics supports both workarounds:
+1. **Zero-Server (`allow_post_query_key`)**: Keep `false` by default; toggle **on** in the Owner Console so `POST .../exec?key=<contributor_key>` works cleanly with zero extra accounts. `owner` keys remain strictly blocked (`403 OWNER_KEY_IN_QUERY_FORBIDDEN`) from URL Query.
+2. **Bearer Header Proxy ([proxy/cloudflare-worker-proxy.js](proxy/cloudflare-worker-proxy.js))**: Deploy the stateless ~55-line Cloudflare Worker template (set `AEONICS_GAS_URL`) so your AI client sends `Authorization: Bearer <key>` without putting any key in the URL.
 
 ## Local Tests
 

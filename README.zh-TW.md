@@ -67,6 +67,8 @@ Aeonics/
 │   └── appsscript.mirror.json    # 選配 Z 日曆雙向同步專用權限（calendar scope）
 ├── docs/
 │   └── SPEC.md                   # 系統規格說明書
+├── proxy/
+│   └── cloudflare-worker-proxy.js # 選配：無狀態 Bearer 轉 JSON Body 代理（Cloudflare Worker 範本）
 ├── scripts/
 │   └── bundle-gas.js             # 由 src/ 產生單檔懶人包的打包腳本
 ├── src/                          # 模組化原始碼（適合 clasp push）
@@ -164,7 +166,13 @@ GET https://script.google.com/macros/s/<DEPLOY_ID>/exec?format=ics&key=<readonly
 }
 ```
 
-> 提醒：GAS 的 `ContentService` 永遠只會回 HTTP `200`，且會先回一次 `302` 轉導。呼叫端請開啟自動跟隨轉導（例如 `curl -L`），並以回傳 JSON 內的 `ok` 與 `status` 判斷結果。
+> 提醒：GAS 的 `ContentService` 永遠只會回 HTTP `200`，且會先回一次 `302` 轉導；另外 Google 要求 `POST` 必須帶明確 `Content-Length`（不可用無長度的 pipe 直送，否則會回 `411 Length Required`）。呼叫端請開啟跟隨轉導（例如 `curl -L`），並以回傳 JSON 內的 `ok` 與 `status` 判斷結果。
+
+### 外部平台安全保存區整合（Muse / Make / Zapier 等無法在 JSON Body 換入密鑰的平台）
+
+部分 AI 平台只允許把安全保存區的密鑰注入 **HTTP Header（`Authorization: Bearer`）** 或 **URL Query（`?key=`）**，無法改寫 JSON Body。Aeonics 同時提供兩種支援：
+1. **免外掛零伺服器（`allow_post_query_key`）**：預設為 `false`；在 Owner 設定面板開啟後，`POST .../exec?key=<contributor_key>` 即可直接運作。基於安全保護，即使開啟也永遠拒絕 `owner` 金鑰透過 URL Query 傳入（`403 OWNER_KEY_IN_QUERY_FORBIDDEN`）。
+2. **標準 Bearer 轉發代理（[proxy/cloudflare-worker-proxy.js](proxy/cloudflare-worker-proxy.js)）**：提供無狀態 Cloudflare Worker 範本（設定 `AEONICS_GAS_URL` 環境變數即可），可讓支援 Bearer Header 的平台連金鑰都不用放進網址。
 
 ## 本地測試
 

@@ -188,7 +188,28 @@ function doPost(e) {
       );
     }
 
-    const rawKey = typeof body.key === 'string' ? body.key : '';
+    let rawKey = typeof body.key === 'string' ? body.key.trim() : '';
+    let keyFromQuery = false;
+    const queryKey =
+      e && e.parameter && typeof e.parameter.key === 'string' ? e.parameter.key.trim() : '';
+    if (!rawKey && queryKey) {
+      const cfg = getSystemConfig(false);
+      if (cfg && cfg.allow_post_query_key === true) {
+        rawKey = queryKey;
+        keyFromQuery = true;
+      }
+    }
+
+    if (keyFromQuery && rawKey.indexOf('vcg_ow_') === 0) {
+      return jsonOutput_(
+        buildApiEnvelope(false, 403, {
+          error: 'OWNER_KEY_IN_QUERY_FORBIDDEN',
+          message:
+            '基於安全限制，owner 管理員金鑰嚴禁透過 URL Query 傳遞，請改用 JSON Body 或 Web UI。',
+        })
+      );
+    }
+
     const action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : '';
     const payload = body.payload && typeof body.payload === 'object' ? body.payload : {};
 

@@ -480,4 +480,42 @@ describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日�
     assert.equal(forced.ok, true);
     assert.equal(Boolean(forced.throttled), false);
   });
+
+  it('allow_post_query_key 開關：預設拒收 Query 金鑰；開啟後放行 contributor 且仍永久封鎖 owner 走 Query', () => {
+    const ownerRes = api.createAccessKey('Owner_Admin', api.ROLES.OWNER, '');
+    const contribRes = api.createAccessKey('Muse_Bot', api.ROLES.CONTRIBUTOR, '');
+
+    const makePostEvent = (queryKey, payloadObj) => ({
+      parameter: queryKey ? { key: queryKey } : {},
+      postData: { contents: JSON.stringify(payloadObj) },
+    });
+
+    // 1. 預設 allow_post_query_key=false：Query 帶 contributor 金鑰必須被拒 (401)
+    const defaultDenied = JSON.parse(
+      api.doPost(makePostEvent(contribRes.key.raw_key, { action: 'list_events' })).getContent()
+    );
+    assert.equal(defaultDenied.ok, false);
+    assert.equal(defaultDenied.status, 401);
+
+    // 2. Owner 開啟 allow_post_query_key=true 並收到安全提醒
+    const cfgRes = api.updateSystemConfig({ allow_post_query_key: true }, 'Owner_Admin');
+    assert.equal(cfgRes.ok, true);
+    assert.ok(cfgRes.warnings.some((w) => w.includes('allow_post_query_key=true')));
+
+    // 3. contributor 透過 URL Query ?key=... 可成功呼叫 list_events
+    const queryAllowed = JSON.parse(
+      api.doPost(makePostEvent(contribRes.key.raw_key, { action: 'list_events' })).getContent()
+    );
+    assert.equal(queryAllowed.ok, true);
+    assert.equal(queryAllowed.status, 200);
+    assert.equal(queryAllowed.role, 'contributor');
+
+    // 4. 即便開啟開關，owner 金鑰走 Query 仍必被 403 OWNER_KEY_IN_QUERY_FORBIDDEN 擋下
+    const ownerBlocked = JSON.parse(
+      api.doPost(makePostEvent(ownerRes.key.raw_key, { action: 'list_events' })).getContent()
+    );
+    assert.equal(ownerBlocked.ok, false);
+    assert.equal(ownerBlocked.status, 403);
+    assert.equal(ownerBlocked.error, 'OWNER_KEY_IN_QUERY_FORBIDDEN');
+  });
 });

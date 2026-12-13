@@ -118,6 +118,7 @@ function buildAiAgentPrompt(webAppUrl, contributorKey, config) {
   lines.push('- 查詢可用空檔或判斷時段衝突時，僅以 `status === "active"` 的行程為準，請忽略 `status === "superseded"`（`[已取消]`）的作廢留痕紀錄。');
   lines.push('- `event_id` 開頭為 `src_` 或 `ext_` 的行程是唯讀原始日曆，禁止嘗試修改或刪除。');
   lines.push('- 若收到 `RANGE_REJECTED` 代表超出時間窗口，請直接告知使用者而非反覆重試。');
+  lines.push('- 送出 POST 請求時務必包含明確的 `Content-Length`（例如使用標準 HTTP 函式庫或 `curl -d`），避免 Google 伺服器回傳 `HTTP 411 Length Required`。');
 
   return lines.join('\n');
 }

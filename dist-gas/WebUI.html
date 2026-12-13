@@ -964,6 +964,14 @@
         </select>
       </div>
 
+      <div class="field">
+        <label for="cfgAllowPostQueryKey">允許 POST 透過 URL Query (?key=...) 傳入非管理員金鑰（選配，供 Muse / Zapier 等僅支援 Query 密鑰注入的平台使用）</label>
+        <select id="cfgAllowPostQueryKey">
+          <option value="false">關閉（預設，最安全：僅允許 JSON Body）</option>
+          <option value="true">開啟（允許 readonly/contributor 走 ?key=...，仍禁止 owner 金鑰）</option>
+        </select>
+      </div>
+
       <div style="display: flex; justify-content: flex-end; margin-bottom: 18px;">
         <button id="btnSaveAdminConfig" type="button" class="btn btn-primary">儲存系統設定</button>
       </div>
@@ -1456,6 +1464,7 @@
         el('cfgWriteFuture').value = String(cfg.write_future_days);
         el('cfgMutationMode').value = cfg.mutation_mode || 'append_tombstone';
         renderMirrorCalendarSelect(el('cfgMirrorCal'), cals, cfg.mirror_calendar_id || '');
+        el('cfgAllowPostQueryKey').value = cfg.allow_post_query_key ? 'true' : 'false';
 
         renderAdminKeysList(res.keys || []);
       }
@@ -1709,6 +1718,7 @@
           selected_calendar_ids: selectedIds,
           external_ics_urls: extLines,
           mirror_calendar_id: el('cfgMirrorCal').value,
+          allow_post_query_key: el('cfgAllowPostQueryKey').value === 'true',
           read_past_days: Number(el('cfgReadPast').value),
           read_future_days: Number(el('cfgReadFuture').value),
           write_past_days: Number(el('cfgWritePast').value),
