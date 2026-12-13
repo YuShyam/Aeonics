@@ -1,0 +1,259 @@
+/**
+ * @fileoverview GAS Web App 統一對外入口（doGet / doPost）。
+ *
+ * 介面分流：
+ * 1. GET ?format=ics&key=<readonly_key>  -> 輸出標準 text/calendar (.ics) 供桌面/手機日曆訂閱。
+ * 2. GET ?format=json&key=<readonly_key> -> 輸出唯讀混合行程視圖（JSON 信封）。
+ * 3. POST (JSON Body 帶 key 與 action)    -> AI Agent 與自動化寫入/管理接口（不從 URL 讀取高權限 Key）。
+ *
+ * 注意：GAS ContentService 永遠回傳 HTTP 200，呼叫端必須以 JSON 信封內的 ok 與 status 判斷成敗。
+ */
+
+/**
+ * 將物件包裝為 GAS JSON ContentService 回應。
+ *
+ * @param {Object} obj 統一回應信封
+ * @returns {GoogleAppsScript.Content.TextOutput}
+ */
+function jsonOutput_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(
+    ContentService.MimeType.JSON
+  );
+}
+
+/**
+ * 將 .ics 字串包裝為 GAS ICAL ContentService 回應。
+ *
+ * @param {string} icsText RFC 5545 .ics 內容
+ * @returns {GoogleAppsScript.Content.TextOutput}
+ */
+function icsOutput_(icsText) {
+  return ContentService.createTextOutput(icsText).setMimeType(
+    ContentService.MimeType.ICAL
+  );
+}
+
+/**
+ * 聚合唯讀原始日曆與 Virtual 行程，回傳統一視圖。
+ *
+ * @param {boolean} [forceRefresh=false] 是否強制略過快取
+ * @returns {{events: Array<Object>, window_days: number, timezone: string, source_errors: Array<string>}}
+ */
+function getAggregatedCalendarView(forceRefresh) {
+  const config = getSystemConfig(false);
+  const sourceRes = fetchReadOnlySourceEvents(Boolean(forceRefresh));
+  const virtualEvents = listActiveVirtualEvents(Boolean(forceRefresh));
+
+  const combined = sourceRes.events.concat(virtualEvents);
+  combined.sort(function (a, b) {
+    return String(a.start_iso || '').localeCompare(String(b.start_iso || ''));
+  });
+
+  return {
+    events: combined,
+    window_days: config.window_days,
+    timezone: config.timezone,
+    window_start: sourceRes.window_start,
+    window_end: sourceRes.window_end,
+    source_errors: sourceRes.errors,
+  };
+}
+
+/**
+ * 處理 HTTP GET 請求（.ics 訂閱、唯讀 JSON 檢視、Web UI 預留入口）。
+ *
+ * @param {GoogleAppsScript.Events.DoGet} e GAS GET 事件物件
+ * @returns {GoogleAppsScript.Content.TextOutput}
+ */
+function doGet(e) {
+  try {
+    const params = (e && e.parameter) || {};
+    const format = String(params.format || '').trim().toLowerCase();
+    const rawKey = typeof params.key === 'string' ? params.key : '';
+
+    if (format === 'ics') {
+      const auth = verifyAccessKey(rawKey, ROLES.READONLY, 'ICS');
+      if (!auth.ok) {
+        return jsonOutput_(auth);
+      }
+      const view = getAggregatedCalendarView(false);
+      const icsContent = buildIcsCalendar(view.events, {
+        calName: 'Aeonics Virtual Calendar',
+        timezone: view.timezone,
+      });
+      return icsOutput_(icsContent);
+    }
+
+    if (format === 'json') {
+      const auth = verifyAccessKey(rawKey, ROLES.READONLY, 'API_GET');
+      if (!auth.ok) {
+        return jsonOutput_(auth);
+      }
+      const view = getAggregatedCalendarView(false);
+      return jsonOutput_(
+        buildApiEnvelope(true, 200, {
+          role: auth.role,
+          window_days: view.window_days,
+          timezone: view.timezone,
+          window_start: view.window_start,
+          window_end: view.window_end,
+          events: view.events,
+          source_errors: view.source_errors,
+        })
+      );
+    }
+
+    // 預設未指定 format：Phase 3 將回傳 FullCalendar Web UI（目前回傳健康狀態提示）
+    return jsonOutput_(
+      buildApiEnvelope(true, 200, {
+        service: 'Aeonics Controlled Virtual Calendar Gateway',
+        phase: 'Phase 2 (API & ICS Gateway Ready; Phase 3 Web UI Coming Soon)',
+        endpoints: {
+          ics_feed: 'GET ?format=ics&key=<readonly_key>',
+          json_view: 'GET ?format=json&key=<readonly_key>',
+          agent_api: 'POST (JSON body with key, action, payload)',
+        },
+      })
+    );
+  } catch (err) {
+    Logger.log('[GatewayApi] doGet 未預期錯誤: %s', err.message);
+    return jsonOutput_(
+      buildApiEnvelope(false, 500, {
+        error: 'INTERNAL_ERROR',
+        message: '伺服器內部錯誤，請稍後再試。',
+      })
+    );
+  }
+}
+
+/**
+ * 處理 HTTP POST 請求（AI Agent 與管理工具統一 JSON 接口）。
+ * 高權限 Key 一律由 JSON Body 傳入，嚴禁從 URL Query 讀取。
+ *
+ * @param {GoogleAppsScript.Events.DoPost} e GAS POST 事件物件
+ * @returns {GoogleAppsScript.Content.TextOutput}
+ */
+function doPost(e) {
+  try {
+    if (!e || !e.postData || !e.postData.contents) {
+      return jsonOutput_(
+        buildApiEnvelope(false, 400, {
+          error: 'EMPTY_BODY',
+          message: 'POST 請求必須包含 JSON Body。',
+        })
+      );
+    }
+
+    let body;
+    try {
+      body = JSON.parse(e.postData.contents);
+    } catch (parseErr) {
+      return jsonOutput_(
+        buildApiEnvelope(false, 400, {
+          error: 'INVALID_JSON',
+          message: 'JSON Body 解析失敗。',
+        })
+      );
+    }
+
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return jsonOutput_(
+        buildApiEnvelope(false, 400, {
+          error: 'INVALID_JSON',
+          message: 'JSON Body 必須為物件。',
+        })
+      );
+    }
+
+    const rawKey = typeof body.key === 'string' ? body.key : '';
+    const action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : '';
+    const payload = body.payload && typeof body.payload === 'object' ? body.payload : {};
+
+    switch (action) {
+      case 'list_events': {
+        const auth = verifyAccessKey(rawKey, ROLES.READONLY, 'API');
+        if (!auth.ok) return jsonOutput_(auth);
+        const view = getAggregatedCalendarView(Boolean(payload.force_refresh));
+        return jsonOutput_(
+          buildApiEnvelope(true, 200, {
+            role: auth.role,
+            window_days: view.window_days,
+            timezone: view.timezone,
+            events: view.events,
+            source_errors: view.source_errors,
+          })
+        );
+      }
+
+      case 'create_event': {
+        const auth = verifyAccessKey(rawKey, ROLES.CONTRIBUTOR, 'API');
+        if (!auth.ok) return jsonOutput_(auth);
+        return jsonOutput_(createVirtualEvent(payload, auth.key_name));
+      }
+
+      case 'reschedule_event': {
+        const auth = verifyAccessKey(rawKey, ROLES.CONTRIBUTOR, 'API');
+        if (!auth.ok) return jsonOutput_(auth);
+        return jsonOutput_(rescheduleVirtualEvent(payload, auth.key_name));
+      }
+
+      case 'delete_event': {
+        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'API');
+        if (!auth.ok) return jsonOutput_(auth);
+        return jsonOutput_(deleteVirtualEvent(payload.event_id, auth.key_name));
+      }
+
+      case 'get_config': {
+        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'API');
+        if (!auth.ok) return jsonOutput_(auth);
+        return jsonOutput_(
+          buildApiEnvelope(true, 200, { config: getSystemConfig(Boolean(payload.force_refresh)) })
+        );
+      }
+
+      case 'update_config': {
+        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'API');
+        if (!auth.ok) return jsonOutput_(auth);
+        return jsonOutput_(updateSystemConfig(payload, auth.key_name));
+      }
+
+      case 'create_key': {
+        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'API');
+        if (!auth.ok) return jsonOutput_(auth);
+        return jsonOutput_(
+          createAccessKey(payload.key_name, payload.role, payload.expires_at, auth.key_name)
+        );
+      }
+
+      case 'revoke_key': {
+        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'API');
+        if (!auth.ok) return jsonOutput_(auth);
+        return jsonOutput_(revokeAccessKey(payload.target, auth.key_name));
+      }
+
+      default:
+        return jsonOutput_(
+          buildApiEnvelope(false, 400, {
+            error: 'UNKNOWN_ACTION',
+            message: '不支援的 action：' + (action || '(空)'),
+          })
+        );
+    }
+  } catch (err) {
+    Logger.log('[GatewayApi] doPost 未預期錯誤: %s', err.message);
+    return jsonOutput_(
+      buildApiEnvelope(false, 500, {
+        error: 'INTERNAL_ERROR',
+        message: '伺服器內部錯誤，請稍後再試。',
+      })
+    );
+  }
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    getAggregatedCalendarView,
+    doGet,
+    doPost,
+  };
+}

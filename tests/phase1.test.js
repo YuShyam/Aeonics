@@ -18,7 +18,7 @@ describe('Phase 1: 資料層、設定、稽核與高強度金鑰驗證', () => {
   it('initializeGateway 應冪等建立 5 張工作表、預設設定與 256-bit Pepper', () => {
     const first = api.initializeGateway('mock-spreadsheet-id-001');
     assert.equal(first.createdSheets.length, 5);
-    assert.equal(first.seededConfigCount, 5);
+    assert.equal(first.seededConfigCount, Object.keys(api.DEFAULT_CONFIG).length);
     assert.equal(first.pepperCreated, true);
 
     const pepper = env.propsStore.get(api.SCRIPT_PROP_KEYS.KEY_PEPPER);

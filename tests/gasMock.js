@@ -107,6 +107,8 @@ function installGasMocks() {
   const triggers = [];
   const logs = [];
   const lockState = { failNextTryLock: false, locked: false };
+  const calendars = new Map();
+  const externalResponses = new Map();
 
   const toSignedBytes = (buf) => Array.from(buf).map((b) => (b > 127 ? b - 256 : b));
 
@@ -247,11 +249,64 @@ function installGasMocks() {
     },
   };
 
-  return { spreadsheet, propsStore, cacheStore, triggers, lockState, logs };
+  globalThis.CalendarApp = {
+    getCalendarById(id) {
+      return calendars.get(id) || null;
+    },
+  };
+
+  globalThis.UrlFetchApp = {
+    fetch(url) {
+      const entry = externalResponses.get(url);
+      if (!entry) {
+        return {
+          getResponseCode: () => 404,
+          getContentText: () => '',
+        };
+      }
+      return {
+        getResponseCode: () => entry.code || 200,
+        getContentText: () => entry.body || '',
+      };
+    },
+  };
+
+  globalThis.ContentService = {
+    MimeType: {
+      JSON: 'application/json',
+      ICAL: 'text/calendar',
+    },
+    createTextOutput(content) {
+      let mime = 'text/plain';
+      return {
+        setMimeType(m) {
+          mime = m;
+          return this;
+        },
+        getContent() {
+          return content;
+        },
+        getMimeType() {
+          return mime;
+        },
+      };
+    },
+  };
+
+  return {
+    spreadsheet,
+    propsStore,
+    cacheStore,
+    triggers,
+    lockState,
+    logs,
+    calendars,
+    externalResponses,
+  };
 }
 
 /**
- * 載入所有 Phase 1 GAS 模組並掛載至 globalThis（模擬 GAS 單一全域命名空間）。
+ * 載入所有 Phase 1 + Phase 2 GAS 模組並掛載至 globalThis（模擬 GAS 單一全域命名空間）。
  */
 function loadPhase1Modules() {
   const paths = [
@@ -262,6 +317,10 @@ function loadPhase1Modules() {
     '../src/AuditService.js',
     '../src/ConfigService.js',
     '../src/AuthService.js',
+    '../src/CalendarSourceService.js',
+    '../src/EventEngine.js',
+    '../src/IcsBuilder.js',
+    '../src/GatewayApi.js',
   ];
 
   const merged = {};

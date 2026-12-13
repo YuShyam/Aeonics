@@ -140,10 +140,25 @@ const AUDIT_STATUS = Object.freeze({
 /** @const {Object<string, *>} 系統預設設定值與硬上限 */
 const DEFAULT_CONFIG = Object.freeze({
   selected_calendar_ids: [],
+  external_ics_urls: [],
   window_days: 14,
   timezone: 'Asia/Taipei',
   audit_max_rows: 20000,
   audit_keep_rows: 5000,
+});
+
+/** @const {Object<string, string>} 事件狀態枚舉 */
+const EVENT_STATUS = Object.freeze({
+  ACTIVE: 'active',
+  SUPERSEDED: 'superseded',
+  DELETED: 'deleted',
+});
+
+/** @const {Object<string, string>} 預設顯示色碼與作廢標記 */
+const EVENT_DEFAULTS = Object.freeze({
+  DEFAULT_COLOR: '#1A73E8',
+  CANCELLED_COLOR: '#9E9E9E',
+  CANCELLED_PREFIX: '[已取消] ',
 });
 
 /** @const {Object<string, number>} 系統安全硬性邊界 */
@@ -158,6 +173,7 @@ const CONFIG_BOUNDS = Object.freeze({
 /** @const {Object<string, string>} System_Config 預設欄位說明 */
 const CONFIG_DESCRIPTIONS = Object.freeze({
   selected_calendar_ids: '唯讀聚合的原始 Google 日曆 ID 陣列（JSON 格式）',
+  external_ics_urls: '唯讀聚合的外部跨平台 HTTPS .ics 訂閱網址陣列（Outlook/iCloud/Fastmail 等）',
   window_days: '允許讀取與寫入的未來天數窗口（1~90）',
   timezone: '系統預設時區（IANA 格式，例：Asia/Taipei）',
   audit_max_rows: 'Audit_Log 觸發自動歸檔輪替之列數上限',
@@ -216,6 +232,8 @@ if (typeof module !== 'undefined' && module.exports) {
     AUDIT_ACTIONS,
     AUDIT_STATUS,
     DEFAULT_CONFIG,
+    EVENT_STATUS,
+    EVENT_DEFAULTS,
     CONFIG_BOUNDS,
     CONFIG_DESCRIPTIONS,
     sanitizeSheetText,

@@ -7,6 +7,42 @@
 const TIMEZONE_PATTERN_ = /^[A-Za-z0-9_+\-/]{2,64}$/;
 
 /**
+ * 驗證外部 .ics 訂閱網址是否安全（僅允許 HTTPS，阻擋 SSRF 內網與本機位址）。
+ *
+ * @param {string} url 待檢核的網址
+ * @returns {boolean} 是否為安全的外部 HTTPS 網址
+ */
+function isSafeExternalIcsUrl_(url) {
+  if (typeof url !== 'string') {
+    return false;
+  }
+  const trimmed = url.trim();
+  if (!/^https:\/\/[^\s/$.?#].[^\s]*$/i.test(trimmed)) {
+    return false;
+  }
+  const hostMatch = trimmed.match(/^https:\/\/([^/:?#]+)/i);
+  if (!hostMatch) {
+    return false;
+  }
+  const host = hostMatch[1].toLowerCase();
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '0.0.0.0' ||
+    host === '[::1]' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
  * 嚴格驗證設定更新內容（Allow-list 驗證），防止越界或非法型別寫入。
  *
  * @param {Object} patch 欲更新的設定鍵值物件
@@ -49,6 +85,24 @@ function validateConfigPatch(patch, currentConfig) {
         }
       }
       sanitized[key] = deduped;
+    } else if (key === 'external_ics_urls') {
+      if (!Array.isArray(val)) {
+        return { valid: false, error: 'external_ics_urls 必須為 HTTPS 網址陣列。' };
+      }
+      const dedupedUrls = [];
+      for (let j = 0; j < val.length; j++) {
+        if (!isSafeExternalIcsUrl_(val[j])) {
+          return {
+            valid: false,
+            error: 'external_ics_urls 僅允許安全的公開 HTTPS 網址（禁止內網/本機位址）。',
+          };
+        }
+        const trimmedUrl = val[j].trim();
+        if (dedupedUrls.indexOf(trimmedUrl) === -1) {
+          dedupedUrls.push(trimmedUrl);
+        }
+      }
+      sanitized[key] = dedupedUrls;
     } else if (key === 'window_days') {
       const num = Number(val);
       if (
@@ -120,7 +174,7 @@ function validateConfigPatch(patch, currentConfig) {
  * @returns {*} 解析後的值
  */
 function parseConfigValue_(key, rawValue) {
-  if (key === 'selected_calendar_ids') {
+  if (key === 'selected_calendar_ids' || key === 'external_ics_urls') {
     if (Array.isArray(rawValue)) {
       return rawValue;
     }
@@ -162,6 +216,7 @@ function getSystemConfig(forceRefresh) {
 
   const config = {
     selected_calendar_ids: DEFAULT_CONFIG.selected_calendar_ids.slice(),
+    external_ics_urls: DEFAULT_CONFIG.external_ics_urls.slice(),
     window_days: DEFAULT_CONFIG.window_days,
     timezone: DEFAULT_CONFIG.timezone,
     audit_max_rows: DEFAULT_CONFIG.audit_max_rows,
@@ -282,6 +337,7 @@ function updateSystemConfig(patch, actorKeyName) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
+    isSafeExternalIcsUrl_,
     validateConfigPatch,
     parseConfigValue_,
     getSystemConfig,
