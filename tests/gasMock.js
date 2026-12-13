@@ -1,0 +1,281 @@
+/**
+ * @fileoverview 本地 Node.js 測試專用的 Google Apps Script 服務 Mock。
+ * 模擬 SpreadsheetApp、PropertiesService、CacheService、LockService、Utilities、ScriptApp 與 Logger。
+ */
+
+const crypto = require('crypto');
+
+class MockRange {
+  constructor(sheet, startRow, startCol, numRows, numCols) {
+    this.sheet = sheet;
+    this.startRow = startRow;
+    this.startCol = startCol;
+    this.numRows = numRows;
+    this.numCols = numCols;
+  }
+
+  getSheet() {
+    return this.sheet;
+  }
+
+  getValues() {
+    const out = [];
+    for (let r = 0; r < this.numRows; r++) {
+      const rowArr = [];
+      const targetRow = this.sheet._rows[this.startRow - 1 + r] || [];
+      for (let c = 0; c < this.numCols; c++) {
+        const val = targetRow[this.startCol - 1 + c];
+        rowArr.push(val === undefined ? '' : val);
+      }
+      out.push(rowArr);
+    }
+    return out;
+  }
+
+  setValues(values) {
+    for (let r = 0; r < values.length; r++) {
+      const rowIdx = this.startRow - 1 + r;
+      if (!this.sheet._rows[rowIdx]) {
+        this.sheet._rows[rowIdx] = [];
+      }
+      for (let c = 0; c < values[r].length; c++) {
+        this.sheet._rows[rowIdx][this.startCol - 1 + c] = values[r][c];
+      }
+    }
+    return this;
+  }
+
+  setValue(value) {
+    return this.setValues([[value]]);
+  }
+}
+
+class MockSheet {
+  constructor(name) {
+    this._name = name;
+    this._rows = [];
+    this._frozenRows = 0;
+  }
+
+  getName() {
+    return this._name;
+  }
+
+  getLastRow() {
+    return this._rows.length;
+  }
+
+  setFrozenRows(n) {
+    this._frozenRows = n;
+  }
+
+  getRange(row, col, numRows = 1, numCols = 1) {
+    return new MockRange(this, row, col, numRows, numCols);
+  }
+}
+
+class MockSpreadsheet {
+  constructor(id = 'mock-spreadsheet-id-001') {
+    this._id = id;
+    this._sheets = new Map();
+  }
+
+  getId() {
+    return this._id;
+  }
+
+  getSheetByName(name) {
+    return this._sheets.get(name) || null;
+  }
+
+  insertSheet(name) {
+    const sheet = new MockSheet(name);
+    this._sheets.set(name, sheet);
+    return sheet;
+  }
+}
+
+/**
+ * 建立全新且彼此隔離的 GAS 模擬環境並掛載至 globalThis。
+ *
+ * @returns {{spreadsheet: MockSpreadsheet, propsStore: Map, cacheStore: Map, triggers: Array, lockState: Object, logs: Array}}
+ */
+function installGasMocks() {
+  const spreadsheet = new MockSpreadsheet();
+  const propsStore = new Map();
+  const cacheStore = new Map();
+  const triggers = [];
+  const logs = [];
+  const lockState = { failNextTryLock: false, locked: false };
+
+  const toSignedBytes = (buf) => Array.from(buf).map((b) => (b > 127 ? b - 256 : b));
+
+  globalThis.SpreadsheetApp = {
+    openById(id) {
+      if (id === spreadsheet.getId()) {
+        return spreadsheet;
+      }
+      throw new Error('Spreadsheet not found: ' + id);
+    },
+    getActiveSpreadsheet() {
+      return spreadsheet;
+    },
+  };
+
+  globalThis.PropertiesService = {
+    getScriptProperties() {
+      return {
+        getProperty(k) {
+          return propsStore.has(k) ? propsStore.get(k) : null;
+        },
+        setProperty(k, v) {
+          propsStore.set(k, String(v));
+        },
+        deleteProperty(k) {
+          propsStore.delete(k);
+        },
+      };
+    },
+  };
+
+  globalThis.CacheService = {
+    getScriptCache() {
+      return {
+        get(k) {
+          const entry = cacheStore.get(k);
+          if (!entry) return null;
+          if (Date.now() > entry.expiresAt) {
+            cacheStore.delete(k);
+            return null;
+          }
+          return entry.value;
+        },
+        put(k, v, ttlSec = 600) {
+          cacheStore.set(k, {
+            value: String(v),
+            expiresAt: Date.now() + ttlSec * 1000,
+          });
+        },
+        remove(k) {
+          cacheStore.delete(k);
+        },
+        removeAll(keys) {
+          for (const k of keys) {
+            cacheStore.delete(k);
+          }
+        },
+      };
+    },
+  };
+
+  globalThis.LockService = {
+    getScriptLock() {
+      return {
+        tryLock() {
+          if (lockState.failNextTryLock) {
+            lockState.failNextTryLock = false;
+            return false;
+          }
+          lockState.locked = true;
+          return true;
+        },
+        releaseLock() {
+          lockState.locked = false;
+        },
+      };
+    },
+  };
+
+  globalThis.Utilities = {
+    DigestAlgorithm: {
+      SHA_256: 'sha256',
+      SHA_512: 'sha512',
+    },
+    MacAlgorithm: {
+      HMAC_SHA_512: 'sha512',
+    },
+    Charset: {
+      UTF_8: 'utf8',
+    },
+    getUuid() {
+      return crypto.randomUUID();
+    },
+    computeDigest(alg, input) {
+      const buf = crypto.createHash(alg).update(String(input), 'utf8').digest();
+      return toSignedBytes(buf);
+    },
+    computeHmacSignature(alg, value, key) {
+      const buf = crypto.createHmac(alg, String(key)).update(String(value), 'utf8').digest();
+      return toSignedBytes(buf);
+    },
+    newBlob(str) {
+      const buf = Buffer.from(String(str), 'utf8');
+      return {
+        getBytes() {
+          return toSignedBytes(buf);
+        },
+      };
+    },
+  };
+
+  globalThis.ScriptApp = {
+    getProjectTriggers() {
+      return triggers.map((fn) => ({
+        getHandlerFunction: () => fn,
+      }));
+    },
+    newTrigger(fnName) {
+      return {
+        forSpreadsheet() {
+          return {
+            onEdit() {
+              return {
+                create() {
+                  triggers.push(fnName);
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  globalThis.Logger = {
+    log(...args) {
+      logs.push(args.join(' '));
+    },
+  };
+
+  return { spreadsheet, propsStore, cacheStore, triggers, lockState, logs };
+}
+
+/**
+ * 載入所有 Phase 1 GAS 模組並掛載至 globalThis（模擬 GAS 單一全域命名空間）。
+ */
+function loadPhase1Modules() {
+  const paths = [
+    '../src/Constants.js',
+    '../src/CacheHelper.js',
+    '../src/LockHelper.js',
+    '../src/StorageInit.js',
+    '../src/AuditService.js',
+    '../src/ConfigService.js',
+    '../src/AuthService.js',
+  ];
+
+  const merged = {};
+  for (const p of paths) {
+    const resolved = require.resolve(p);
+    delete require.cache[resolved];
+    const mod = require(p);
+    Object.assign(globalThis, mod);
+    Object.assign(merged, mod);
+  }
+  return merged;
+}
+
+module.exports = {
+  installGasMocks,
+  loadPhase1Modules,
+};

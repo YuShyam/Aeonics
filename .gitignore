@@ -1,0 +1,19 @@
+# GAS / Clasp local deployment binding (never commit real Script IDs)
+.clasp.json
+.clasprc.json
+
+# Environment & credentials
+.env
+.env.*
+!.env.example
+
+# Dependencies & build outputs
+node_modules/
+dist/
+coverage/
+
+# Logs & OS artifacts
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
