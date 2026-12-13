@@ -134,6 +134,8 @@ describe('Phase 3: FullCalendar Web UI 與後端 RPC 橋接', () => {
     assert.ok(mintCt.ai_agent_prompt.includes('list_events'));
     assert.ok(mintCt.ai_agent_prompt.includes('create_event'));
     assert.ok(mintCt.ai_agent_prompt.includes('reschedule_event'));
+    assert.ok(mintCt.ai_agent_prompt.includes('status === "active"'));
+    assert.ok(mintCt.ai_agent_prompt.includes('superseded'));
     assert.ok(mintCt.ai_agent_prompt.includes(mintCt.key.raw_key));
   });
 
