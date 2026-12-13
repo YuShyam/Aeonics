@@ -52,6 +52,20 @@ function listSafeKeys_() {
 }
 
 /**
+ * 檢查是否仍處於首次開通狀態（Access_Keys 無任何金鑰且尚未鎖定首次精靈）。
+ *
+ * @returns {boolean} 是否允許顯示首次開通精靈
+ */
+function isFirstRunSetupAllowed_() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty(SCRIPT_PROP_KEYS.FIRST_RUN_LOCKED)) {
+    return false;
+  }
+  const keys = loadKeyIndex_(true);
+  return keys.length === 0;
+}
+
+/**
  * Web UI 統一 RPC 派發器（由前端 google.script.run 呼叫）。
  *
  * @param {Object} request 前端請求物件 { key, action, payload }
@@ -73,6 +87,98 @@ function webAppDispatch(request) {
       request.payload && typeof request.payload === 'object' ? request.payload : {};
 
     switch (action) {
+      case 'check_setup_status': {
+        if (!isFirstRunSetupAllowed_()) {
+          return buildApiEnvelope(true, 200, { setup_required: false });
+        }
+        return buildApiEnvelope(true, 200, {
+          setup_required: true,
+          calendars: listAvailableGoogleCalendars_(),
+          web_app_url: resolveWebAppExecUrl_(),
+          defaults: getSystemConfig(false),
+        });
+      }
+
+      case 'complete_first_run_setup': {
+        const props = PropertiesService.getScriptProperties();
+        const claimLock = withScriptLock(function () {
+          if (props.getProperty(SCRIPT_PROP_KEYS.FIRST_RUN_LOCKED) || loadKeyIndex_(true).length > 0) {
+            return { alreadyInitialized: true };
+          }
+          props.setProperty(SCRIPT_PROP_KEYS.FIRST_RUN_LOCKED, new Date().toISOString());
+          return { claimed: true };
+        });
+
+        if (!claimLock.acquired) {
+          return buildApiEnvelope(false, 503, {
+            error: 'LOCK_TIMEOUT',
+            message: '系統忙碌中，請稍後再試。',
+          });
+        }
+        if (claimLock.result.alreadyInitialized) {
+          return buildApiEnvelope(false, 403, {
+            error: 'ALREADY_INITIALIZED',
+            message: '系統已完成開通，請使用 Owner 金鑰登入管理。',
+          });
+        }
+
+        let keysMinted = false;
+        try {
+          saveWebAppExecUrlIfValid(payload.web_app_url);
+
+          const configPatch = {};
+          const allowedSetupFields = [
+            'selected_calendar_ids',
+            'external_ics_urls',
+            'read_past_days',
+            'read_future_days',
+            'write_past_days',
+            'write_future_days',
+            'mutation_mode',
+          ];
+          for (let i = 0; i < allowedSetupFields.length; i++) {
+            const f = allowedSetupFields[i];
+            if (payload[f] !== undefined) {
+              configPatch[f] = payload[f];
+            }
+          }
+
+          let cfgRes = null;
+          if (Object.keys(configPatch).length > 0) {
+            cfgRes = updateSystemConfig(configPatch, 'FIRST_RUN_WIZARD');
+            if (!cfgRes.ok) {
+              props.deleteProperty(SCRIPT_PROP_KEYS.FIRST_RUN_LOCKED);
+              return cfgRes;
+            }
+          }
+
+          const roRes = createAccessKey('Rainlendar_ICS', ROLES.READONLY, '', 'FIRST_RUN_WIZARD');
+          const ctRes = createAccessKey('AI_Agent_Main', ROLES.CONTRIBUTOR, '', 'FIRST_RUN_WIZARD');
+          const owRes = createAccessKey('Owner_Admin', ROLES.OWNER, '', 'FIRST_RUN_WIZARD');
+          if (!roRes.ok || !ctRes.ok || !owRes.ok) {
+            throw new Error('建立起始金鑰失敗');
+          }
+          keysMinted = true;
+
+          const execUrl = resolveWebAppExecUrl_(payload.web_app_url);
+          const icsUrl = execUrl + '?format=ics&key=' + roRes.key.raw_key;
+          const aiAgentPrompt = buildAiAgentPrompt(execUrl, ctRes.key.raw_key);
+
+          return buildApiEnvelope(true, 200, {
+            web_app_url: execUrl,
+            ics_subscribe_url: icsUrl,
+            ai_agent_prompt: aiAgentPrompt,
+            owner_key: owRes.key.raw_key,
+            warnings: (cfgRes && cfgRes.warnings) || [],
+          });
+        } catch (setupErr) {
+          if (!keysMinted) {
+            props.deleteProperty(SCRIPT_PROP_KEYS.FIRST_RUN_LOCKED);
+          }
+          throw setupErr;
+        }
+      }
+
       case 'bootstrap': {
         const auth = verifyAccessKey(rawKey, ROLES.READONLY, 'WEB');
         if (!auth.ok) return auth;
@@ -181,6 +287,7 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     listAvailableGoogleCalendars_,
     listSafeKeys_,
+    isFirstRunSetupAllowed_,
     webAppDispatch,
   };
 }

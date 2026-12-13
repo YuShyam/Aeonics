@@ -1,0 +1,1573 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aeonics — Safe Calendar Sandbox</title>
+  <!--
+    FullCalendar v6.1.15 標準 bundle（MIT 授權），已固定確切補丁版本並附上 SRI SHA-384 雜湊。
+    升級 FullCalendar 版本時，請一併重新計算並更新下方兩個 integrity 雜湊值。
+  -->
+  <script
+    src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"
+    integrity="sha384-B1OFx8Gy9GjPu8UbUyXbGQpzll9ubAUQ9agInFJ8NnD7nYG1u/CLR+Sqr5yifl4q"
+    crossorigin="anonymous"></script>
+  <script
+    src="https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.15/locales/zh-tw.global.min.js"
+    integrity="sha384-veB7G72QMrgmbfNgRJOLhEnUGVT5hIV93fFH9WBOPkpYaRAvEUgP9DtYuNl2fDaE"
+    crossorigin="anonymous"></script>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --surface: #f8f9fa;
+      --surface-elevated: #ffffff;
+      --border: #dadce0;
+      --text: #202124;
+      --text-muted: #5f6368;
+      --brand: #1a73e8;
+      --brand-hover: #1557b0;
+      --brand-text: #ffffff;
+      --danger: #d93025;
+      --danger-text: #ffffff;
+      --warn-bg: #fef7e0;
+      --warn-text: #7a4f01;
+      --pill-bg: #e8f0fe;
+      --pill-text: #1967d2;
+      --readonly-bg: #e8eaed;
+      --readonly-text: #3c4043;
+      --shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+
+      @media (prefers-color-scheme: dark) {
+        --bg: #131314;
+        --surface: #1e1f20;
+        --surface-elevated: #282a2c;
+        --border: #3c4043;
+        --text: #e3e3e3;
+        --text-muted: #9aa0a6;
+        --brand: #8ab4f8;
+        --brand-hover: #aecbfa;
+        --brand-text: #062e6f;
+        --danger: #f28b82;
+        --danger-text: #601410;
+        --warn-bg: #3c2f0b;
+        --warn-text: #fde293;
+        --pill-bg: #1b3254;
+        --pill-text: #a8c7fa;
+        --readonly-bg: #303134;
+        --readonly-text: #bdc1c6;
+        --shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      }
+
+      accent-color: var(--brand);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Google Sans", "Noto Sans TC", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    .hidden { display: none !important; }
+
+    button, input, select, textarea {
+      font: inherit;
+      color: inherit;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-elevated);
+      cursor: pointer;
+      font-weight: 500;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .btn:hover { background: var(--surface); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--brand);
+      border-color: var(--brand);
+      color: var(--brand-text);
+    }
+    .btn-primary:hover { background: var(--brand-hover); border-color: var(--brand-hover); }
+    .btn-danger {
+      background: var(--danger);
+      border-color: var(--danger);
+      color: var(--danger-text);
+    }
+    .btn-icon {
+      padding: 6px 10px;
+      min-width: 34px;
+    }
+
+    /* 登入畫面 */
+    .login-wrap {
+      min-height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: var(--surface);
+    }
+    .login-card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: var(--shadow);
+    }
+    .login-card h1 {
+      margin: 0 0 6px;
+      font-size: 22px;
+      font-weight: 600;
+    }
+    .login-card p {
+      margin: 0 0 20px;
+      color: var(--text-muted);
+      font-size: 13px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+    .field label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+    .field input, .field select, .field textarea {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+    }
+    .field textarea { resize: vertical; min-height: 76px; }
+
+    .form-error {
+      color: var(--danger);
+      font-size: 13px;
+      min-height: 18px;
+      margin-bottom: 10px;
+    }
+
+    /* 主應用程式外殼（仿 Google Calendar 佈局） */
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+      flex-wrap: wrap;
+    }
+    .topbar-left, .topbar-center, .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .brand-title {
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.2px;
+      margin-right: 6px;
+    }
+    .cal-title {
+      font-size: 17px;
+      font-weight: 500;
+      min-width: 140px;
+      text-align: center;
+    }
+    .role-badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--pill-bg);
+      color: var(--pill-text);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .main-body {
+      display: flex;
+      flex: 1;
+      min-height: 0;
+      position: relative;
+    }
+    .sidebar {
+      width: 264px;
+      flex-shrink: 0;
+      border-right: 1px solid var(--border);
+      padding: 16px;
+      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      overflow-y: auto;
+    }
+    .fab-create {
+      width: 100%;
+      padding: 11px 16px;
+      border-radius: 24px;
+      font-size: 14px;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
+    }
+    .sidebar-section h2 {
+      margin: 0 0 8px;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--text-muted);
+    }
+    .layer-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 2px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .status-box {
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-elevated);
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .shortcut-list {
+      font-size: 12px;
+      color: var(--text-muted);
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 4px 10px;
+    }
+    kbd {
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--surface-elevated);
+      font-size: 11px;
+      font-family: monospace;
+    }
+
+    .calendar-stage {
+      flex: 1;
+      min-width: 0;
+      padding: 12px 16px;
+      overflow: auto;
+    }
+    #calendar { height: 100%; min-height: 540px; }
+
+    /* FullCalendar 深色與唯讀／作廢事件樣式 */
+    .fc {
+      --fc-border-color: var(--border);
+      --fc-page-bg-color: var(--bg);
+      --fc-neutral-bg-color: var(--surface);
+      --fc-today-bg-color: rgba(26, 115, 232, 0.08);
+    }
+    .ev-saving { opacity: 0.55; }
+    .ev-superseded {
+      text-decoration: line-through;
+      opacity: 0.78;
+    }
+    .ev-inner {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      padding: 1px 3px;
+      font-size: 12px;
+    }
+
+    /* 原生 <dialog> 遵循 modern-web-guidance 規範 */
+    dialog {
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 0;
+      background: var(--surface-elevated);
+      color: var(--text);
+      box-shadow: var(--shadow);
+      width: min(92vw, 480px);
+      max-height: 88vh;
+    }
+    dialog.dialog-wide {
+      width: min(94vw, 680px);
+    }
+    dialog[open] {
+      display: flex;
+      flex-direction: column;
+    }
+    dialog:modal {
+      overscroll-behavior: contain;
+    }
+    dialog::backdrop {
+      background: rgba(0, 0, 0, 0.45);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+    .dlg-header {
+      padding: 16px 20px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .dlg-header h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 600;
+    }
+    .dlg-body {
+      padding: 16px 20px;
+      overflow-y: auto;
+    }
+    .dlg-footer {
+      padding: 12px 20px 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .cal-check-list {
+      max-height: 150px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .key-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      margin-bottom: 6px;
+      font-size: 12px;
+    }
+    .warn-banner {
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--warn-bg);
+      color: var(--warn-text);
+      font-size: 12px;
+      margin-bottom: 12px;
+    }
+    .detail-meta {
+      display: grid;
+      grid-template-columns: 92px 1fr;
+      gap: 6px 10px;
+      font-size: 13px;
+    }
+    .detail-label { color: var(--text-muted); font-weight: 600; }
+
+    /* 非阻塞 Toast 通知 */
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 10px 16px;
+      border-radius: 10px;
+      background: var(--text);
+      color: var(--bg);
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: var(--shadow);
+      z-index: 9999;
+      max-width: 90vw;
+    }
+    .toast-error {
+      background: var(--danger);
+      color: var(--danger-text);
+    }
+
+    @media (max-width: 768px) {
+      .sidebar {
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        z-index: 40;
+        box-shadow: var(--shadow);
+      }
+      .sidebar.collapsed-mobile { display: none; }
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 0A. 首次開通精靈（僅在尚未產生任何金鑰時自動出現，開通後立即鎖定） -->
+  <section id="setupWizardView" class="login-wrap hidden">
+    <div class="login-card" style="max-width: 620px;">
+      <h1>Aeonics 快速開通精靈</h1>
+      <p>勾選你要聚合的唯讀日曆，按下開通後會自動產出安全金鑰、日曆訂閱連結與 AI Agent 一鍵指令。</p>
+      <form id="setupWizardForm">
+        <div class="field">
+          <label>1. 勾選 Google 日曆（唯讀來源）</label>
+          <div id="wizardCalList" class="cal-check-list">載入日曆中...</div>
+        </div>
+        <div class="field">
+          <label for="wizardExtIcs">2. 外部 HTTPS .ics 訂閱網址（選填，每行一條，可放 Outlook / iCloud）</label>
+          <textarea id="wizardExtIcs" placeholder="https://outlook.office365.com/owa/calendar/.../calendar.ics"></textarea>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="wizardReadFuture">3. 讀取未來天數</label>
+            <select id="wizardReadFuture">
+              <option value="7">7 天</option>
+              <option value="14" selected>14 天（預設）</option>
+              <option value="30">30 天</option>
+              <option value="60">60 天</option>
+              <option value="90">90 天</option>
+              <option value="365">365 天</option>
+              <option value="-1">全部（上限 1095 天）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="wizardWriteFuture">4. 允許寫入未來天數</label>
+            <select id="wizardWriteFuture">
+              <option value="7">7 天</option>
+              <option value="14" selected>14 天（預設）</option>
+              <option value="30">30 天</option>
+              <option value="60">60 天</option>
+              <option value="90">90 天</option>
+              <option value="365">365 天</option>
+              <option value="-1">全部（上限 1095 天）</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="wizardMutationMode">5. 虛擬行程修改模式</label>
+            <select id="wizardMutationMode">
+              <option value="append_tombstone" selected>留痕防誤刪（舊筆標 [已取消]）</option>
+              <option value="direct_write">直接改刪（畫面清爽）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="wizardWebAppUrl">6. 本頁 /exec 網址（自動帶入或貼上）</label>
+            <input id="wizardWebAppUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec">
+          </div>
+        </div>
+        <div id="wizardError" class="form-error" aria-live="polite"></div>
+        <button id="btnCompleteSetup" type="submit" class="btn btn-primary" style="width: 100%;">一鍵完成開通（自動建立金鑰與 AI 指令）</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- 0B. 首次開通完成輸出畫面 -->
+  <section id="setupDoneView" class="login-wrap hidden">
+    <div class="login-card" style="max-width: 660px;">
+      <h1>開通完成！請保存以下資訊</h1>
+      <p>金鑰明文僅顯示這一次。之後想調整設定或新增金鑰，進入日曆後點右上角「管理設定」即可。</p>
+      <div id="setupDoneWarn" class="warn-banner hidden"></div>
+
+      <div class="field">
+        <div style="display: flex; align-items: center; justify-content: space-between;">
+          <label for="doneIcsUrl" style="margin: 0;">1) 給日曆軟體訂閱的 .ics 網址（Rainlendar / 手機行事曆）</label>
+          <button type="button" class="btn copy-target-btn" data-copy-target="doneIcsUrl" style="padding: 3px 10px;">一鍵複製</button>
+        </div>
+        <input id="doneIcsUrl" type="text" readonly style="font-family: monospace; font-size: 12px;">
+      </div>
+
+      <div class="field">
+        <div style="display: flex; align-items: center; justify-content: space-between;">
+          <label for="doneAiPrompt" style="margin: 0;">2) 給 AI Agent 的一鍵接入指令（整段複製貼給你的 AI 即可）</label>
+          <button type="button" class="btn copy-target-btn" data-copy-target="doneAiPrompt" style="padding: 3px 10px;">一鍵複製</button>
+        </div>
+        <textarea id="doneAiPrompt" readonly style="min-height: 150px; font-family: monospace; font-size: 12px;"></textarea>
+      </div>
+
+      <div class="field">
+        <div style="display: flex; align-items: center; justify-content: space-between;">
+          <label for="doneOwnerKey" style="margin: 0;">3) Owner 管理員登入金鑰（下次打開本網頁登入用）</label>
+          <button type="button" class="btn copy-target-btn" data-copy-target="doneOwnerKey" style="padding: 3px 10px;">一鍵複製</button>
+        </div>
+        <input id="doneOwnerKey" type="text" readonly style="font-family: monospace; font-size: 12px;">
+      </div>
+
+      <button id="btnEnterCalendarAfterSetup" type="button" class="btn btn-primary" style="width: 100%;">直接進入我的 Aeonics 日曆</button>
+    </div>
+  </section>
+
+  <!-- 1. 登入遮罩：金鑰僅存於前端記憶體變數，絕不放 URL 或任何瀏覽器本地儲存 -->
+  <section id="loginView" class="login-wrap">
+    <div class="login-card">
+      <h1>Aeonics 日曆中樞</h1>
+      <p>請輸入存取金鑰（readonly / contributor / owner）。金鑰只保留在記憶體中，關閉分頁即清除。</p>
+      <form id="loginForm">
+        <div class="field">
+          <label for="keyInput">Access Key</label>
+          <input id="keyInput" type="password" autocomplete="off" placeholder="vcg_..." required autofocus>
+        </div>
+        <div id="loginError" class="form-error" aria-live="polite"></div>
+        <button id="loginSubmitBtn" type="submit" class="btn btn-primary" style="width: 100%;">驗證並進入日曆</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- 2. 主日曆工作台 -->
+  <section id="appView" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="toggleSidebarBtn" type="button" class="btn btn-icon" title="切換側欄">☰</button>
+        <span class="brand-title">Aeonics</span>
+        <button id="btnToday" type="button" class="btn">今天</button>
+        <button id="btnPrev" type="button" class="btn btn-icon" title="上一頁">&lt;</button>
+        <button id="btnNext" type="button" class="btn btn-icon" title="下一頁">&gt;</button>
+        <span id="calTitle" class="cal-title">載入中...</span>
+      </div>
+      <div class="topbar-center">
+        <button type="button" class="btn view-btn" data-view="dayGridMonth">月</button>
+        <button type="button" class="btn view-btn" data-view="timeGridWeek">週</button>
+        <button type="button" class="btn view-btn" data-view="timeGridDay">日</button>
+        <button type="button" class="btn view-btn" data-view="listWeek">清單</button>
+      </div>
+      <div class="topbar-right">
+        <span id="roleBadge" class="role-badge">readonly</span>
+        <button id="btnRefresh" type="button" class="btn">重新整理</button>
+        <button id="btnOwnerAdmin" type="button" class="btn hidden">管理設定</button>
+        <button id="btnLogout" type="button" class="btn">登出</button>
+      </div>
+    </header>
+
+    <div class="main-body">
+      <aside id="sidebar" class="sidebar collapsed-mobile">
+        <button id="btnOpenCreate" type="button" class="btn btn-primary fab-create hidden">+ 建立虛擬行程</button>
+
+        <div class="sidebar-section">
+          <h2>圖層顯示</h2>
+          <label class="layer-item">
+            <input id="chkShowSource" type="checkbox" checked>
+            <span>原始日曆（唯讀 🔒）</span>
+          </label>
+          <label class="layer-item">
+            <input id="chkShowVirtual" type="checkbox" checked>
+            <span>Aeonics 虛擬行程</span>
+          </label>
+          <label class="layer-item">
+            <input id="chkShowCancelled" type="checkbox" checked>
+            <span>顯示 [已取消] 紀錄</span>
+          </label>
+        </div>
+
+        <div class="sidebar-section">
+          <h2>目前沙盒規則</h2>
+          <div id="statusSummary" class="status-box">載入設定中...</div>
+        </div>
+
+        <div class="sidebar-section">
+          <h2>鍵盤快捷鍵</h2>
+          <div class="shortcut-list">
+            <kbd>T</kbd><span>跳到今天</span>
+            <kbd>M</kbd><span>月檢視</span>
+            <kbd>W</kbd><span>週檢視</span>
+            <kbd>D</kbd><span>日檢視</span>
+            <kbd>C</kbd><span>建立行程</span>
+          </div>
+        </div>
+      </aside>
+
+      <main class="calendar-stage">
+        <div id="calendar"></div>
+      </main>
+    </div>
+  </section>
+
+  <!-- 3. 新增 / 調整虛擬行程 Dialog -->
+  <dialog id="eventFormDialog" aria-labelledby="eventFormHeading" closedby="closerequest">
+    <div class="dlg-header">
+      <h1 id="eventFormHeading">建立虛擬行程</h1>
+      <button type="button" class="btn btn-icon dlg-close-btn" data-close-dialog="eventFormDialog" aria-label="關閉">✕</button>
+    </div>
+    <form id="eventForm">
+      <div class="dlg-body">
+        <div class="field">
+          <label for="evtTitleInput">行程標題</label>
+          <input id="evtTitleInput" type="text" maxlength="200" required autofocus placeholder="例如：與團隊對焦">
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="evtStartInput">開始時間</label>
+            <input id="evtStartInput" type="datetime-local" required>
+          </div>
+          <div class="field">
+            <label for="evtEndInput">結束時間</label>
+            <input id="evtEndInput" type="datetime-local" required>
+          </div>
+        </div>
+        <div class="field">
+          <label for="evtColorInput">標籤顏色</label>
+          <select id="evtColorInput">
+            <option value="#1A73E8">藍色（預設）</option>
+            <option value="#0B8043">綠色</option>
+            <option value="#F4511E">橘紅</option>
+            <option value="#8E24AA">紫色</option>
+            <option value="#039BE5">天藍</option>
+          </select>
+        </div>
+        <div id="eventFormError" class="form-error" aria-live="polite"></div>
+      </div>
+      <div class="dlg-footer">
+        <button type="button" class="btn dlg-close-btn" data-close-dialog="eventFormDialog">取消</button>
+        <button id="eventFormSubmitBtn" type="submit" class="btn btn-primary">儲存行程</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 4. 行程詳情 Dialog -->
+  <dialog id="eventDetailDialog" aria-labelledby="detailHeading" closedby="any">
+    <div class="dlg-header">
+      <h1 id="detailHeading">行程詳情</h1>
+      <button type="button" class="btn btn-icon dlg-close-btn" data-close-dialog="eventDetailDialog" aria-label="關閉">✕</button>
+    </div>
+    <div id="detailBody" class="dlg-body"></div>
+    <div class="dlg-footer">
+      <button id="detailDeleteBtn" type="button" class="btn btn-danger hidden">刪除行程</button>
+      <button id="detailEditBtn" type="button" class="btn btn-primary hidden">調整 / 改期</button>
+      <button type="button" class="btn dlg-close-btn" data-close-dialog="eventDetailDialog">關閉</button>
+    </div>
+  </dialog>
+
+  <!-- 5. 刪除確認 Dialog（取代原生確認彈窗） -->
+  <dialog id="confirmDeleteDialog" aria-labelledby="confirmDeleteHeading">
+    <div class="dlg-header">
+      <h1 id="confirmDeleteHeading">確定要刪除此虛擬行程？</h1>
+    </div>
+    <div class="dlg-body">
+      <p id="confirmDeleteText" style="margin: 0;"></p>
+    </div>
+    <form method="dialog" class="dlg-footer">
+      <button value="cancel" class="btn" autofocus>取消</button>
+      <button value="confirm" class="btn btn-danger">確認刪除</button>
+    </form>
+  </dialog>
+
+  <!-- 6. Owner 管理設定 Dialog -->
+  <dialog id="ownerAdminDialog" class="dialog-wide" aria-labelledby="adminHeading" closedby="closerequest">
+    <div class="dlg-header">
+      <h1 id="adminHeading">Owner 管理控制台</h1>
+      <button type="button" class="btn btn-icon dlg-close-btn" data-close-dialog="ownerAdminDialog" aria-label="關閉">✕</button>
+    </div>
+    <div class="dlg-body">
+      <div id="adminWarnBanner" class="warn-banner hidden"></div>
+
+      <div class="field">
+        <label>勾選要聚合的 Google 日曆（唯讀來源）</label>
+        <div id="adminCalList" class="cal-check-list">載入中...</div>
+      </div>
+
+      <div class="field">
+        <label for="adminExtIcsInput">外部 HTTPS .ics 訂閱網址（每行一條，支援 Outlook / iCloud / Fastmail）</label>
+        <textarea id="adminExtIcsInput" placeholder="https://outlook.office365.com/owa/calendar/.../calendar.ics"></textarea>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label for="cfgReadPast">讀取過去天數</label>
+          <select id="cfgReadPast">
+            <option value="0">0 天（不讀過去）</option>
+            <option value="7">7 天</option>
+            <option value="14">14 天</option>
+            <option value="30">30 天</option>
+            <option value="60">60 天</option>
+            <option value="90">90 天</option>
+            <option value="365">365 天</option>
+            <option value="-1">全部（上限 1095 天）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cfgReadFuture">讀取未來天數</label>
+          <select id="cfgReadFuture">
+            <option value="7">7 天</option>
+            <option value="14">14 天</option>
+            <option value="30">30 天</option>
+            <option value="60">60 天</option>
+            <option value="90">90 天</option>
+            <option value="365">365 天</option>
+            <option value="-1">全部（上限 1095 天）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cfgWritePast">允許補登過去天數</label>
+          <select id="cfgWritePast">
+            <option value="0">0 天（禁止寫入過去）</option>
+            <option value="7">7 天</option>
+            <option value="14">14 天</option>
+            <option value="30">30 天</option>
+            <option value="60">60 天</option>
+            <option value="90">90 天</option>
+            <option value="365">365 天</option>
+            <option value="-1">全部（上限 1095 天）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cfgWriteFuture">允許寫入未來天數</label>
+          <select id="cfgWriteFuture">
+            <option value="7">7 天</option>
+            <option value="14">14 天</option>
+            <option value="30">30 天</option>
+            <option value="60">60 天</option>
+            <option value="90">90 天</option>
+            <option value="365">365 天</option>
+            <option value="-1">全部（上限 1095 天）</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="cfgMutationMode">虛擬行程修改策略</label>
+        <select id="cfgMutationMode">
+          <option value="append_tombstone">append_tombstone（舊筆標 [已取消] 留痕，僅 Owner 可刪）</option>
+          <option value="direct_write">direct_write（協作者可直接改寫與刪除）</option>
+        </select>
+      </div>
+
+      <div style="display: flex; justify-content: flex-end; margin-bottom: 18px;">
+        <button id="btnSaveAdminConfig" type="button" class="btn btn-primary">儲存系統設定</button>
+      </div>
+
+      <hr style="border: 0; border-top: 1px solid var(--border); margin: 14px 0;">
+
+      <div class="field">
+        <label>金鑰管理（僅顯示前綴，不回傳雜湊）</label>
+        <div id="adminKeyList"></div>
+      </div>
+
+      <div class="grid-2" style="align-items: end;">
+        <div class="field" style="margin-bottom: 0;">
+          <label for="newKeyName">新金鑰名稱</label>
+          <input id="newKeyName" type="text" maxlength="64" placeholder="例如：Claude_MCP">
+        </div>
+        <div class="field" style="margin-bottom: 0;">
+          <label for="newKeyRole">角色權限</label>
+          <select id="newKeyRole">
+            <option value="readonly">readonly（.ics 訂閱）</option>
+            <option value="contributor">contributor（AI / 協作）</option>
+            <option value="owner">owner（管理員）</option>
+          </select>
+        </div>
+      </div>
+      <div style="display: flex; justify-content: flex-end; margin-top: 10px;">
+        <button id="btnMintKey" type="button" class="btn">建立新金鑰</button>
+      </div>
+
+      <div id="mintedResultBox" class="field hidden" style="margin-top: 12px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+          <label id="mintedResultLabel" for="mintedKeyOutput" style="margin: 0;">剛建立的金鑰（僅顯示這一次，請立刻複製保存）</label>
+          <button id="btnCopyMinted" type="button" class="btn" style="padding: 3px 10px;">一鍵複製</button>
+        </div>
+        <textarea id="mintedKeyOutput" readonly style="min-height: 120px; font-family: monospace; font-size: 12px;"></textarea>
+      </div>
+    </div>
+    <div class="dlg-footer">
+      <button type="button" class="btn dlg-close-btn" data-close-dialog="ownerAdminDialog">完成</button>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // TODO(security): GAS HtmlService 執行於 sandboxed iframe，無法為 script.google.com 寫入第一方 HttpOnly Cookie；
+      // 因此金鑰僅存放於此閉包記憶體變數，絕不寫入 URL 或瀏覽器持久化／工作階段儲存區，登出或重整分頁即清除。
+      let activeKey = null;
+      let currentRole = 'readonly';
+      let currentMeta = {
+        read_past_days: 0,
+        read_future_days: 14,
+        write_past_days: 0,
+        write_future_days: 14,
+        mutation_mode: 'append_tombstone',
+        timezone: 'Asia/Taipei',
+      };
+      let rawEventsCache = [];
+      let calendarInstance = null;
+      let editingEventId = null;
+      let inspectingEvent = null;
+      let mintedOwnerKeyBuffer = null;
+      let toastTimer = null;
+
+      const el = (id) => document.getElementById(id);
+
+      async function copyFieldText(fieldId) {
+        const box = el(fieldId);
+        const val = box && box.value;
+        if (!val) return;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(val);
+          } else {
+            box.select();
+            document.execCommand('copy');
+          }
+          showToast('已複製到剪貼簿', false);
+        } catch (err) {
+          box.select();
+          showToast('請按 Ctrl+C 手動複製內容', true);
+        }
+      }
+
+      async function enterCalendarWithKey(keyStr) {
+        activeKey = keyStr;
+        const res = await callServer('bootstrap', {});
+        if (!res.ok) {
+          activeKey = null;
+          return res;
+        }
+        currentRole = res.role;
+        el('roleBadge').textContent = res.role + ' (' + res.key_name + ')';
+        el('btnOpenCreate').classList.toggle('hidden', !canWrite());
+        el('btnOwnerAdmin').classList.toggle('hidden', currentRole !== 'owner');
+        applyViewPayload(res.view);
+
+        el('setupWizardView').classList.add('hidden');
+        el('setupDoneView').classList.add('hidden');
+        el('loginView').classList.add('hidden');
+        el('appView').classList.remove('hidden');
+        initFullCalendar();
+        return res;
+      }
+
+      function renderWizardCalendars(cals) {
+        const listEl = el('wizardCalList');
+        listEl.replaceChildren();
+        if (!Array.isArray(cals) || cals.length === 0) {
+          listEl.textContent = '目前找不到 Google 日曆，可直接於下方貼入外部 .ics 或稍後再設定。';
+          return;
+        }
+        for (let i = 0; i < cals.length; i++) {
+          const c = cals[i];
+          const label = document.createElement('label');
+          label.className = 'layer-item';
+          const chk = document.createElement('input');
+          chk.type = 'checkbox';
+          chk.className = 'wizard-cal-chk';
+          chk.value = c.id;
+          const span = document.createElement('span');
+          span.textContent = c.name + (c.is_owned ? '（自有）' : '（共用）');
+          label.appendChild(chk);
+          label.appendChild(span);
+          listEl.appendChild(label);
+        }
+      }
+
+      async function checkInitialSetupMode() {
+        try {
+          const res = await callServer('check_setup_status', {});
+          if (res && res.ok && res.setup_required) {
+            renderWizardCalendars(res.calendars || []);
+            if (res.web_app_url && res.web_app_url.indexOf('https://') === 0) {
+              el('wizardWebAppUrl').value = res.web_app_url;
+            }
+            el('loginView').classList.add('hidden');
+            el('setupWizardView').classList.remove('hidden');
+          }
+        } catch (err) {
+          // 無法取得狀態時保留標準登入畫面
+        }
+      }
+
+      function showToast(msg, isError) {
+        const toast = el('toast');
+        toast.textContent = msg;
+        toast.className = isError ? 'toast toast-error' : 'toast';
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toast.classList.add('hidden');
+        }, 4000);
+      }
+
+      function callServer(action, payload) {
+        return new Promise((resolve, reject) => {
+          if (typeof google === 'undefined' || !google.script || !google.script.run) {
+            reject(new Error('找不到 google.script.run 執行環境。'));
+            return;
+          }
+          google.script.run
+            .withSuccessHandler(resolve)
+            .withFailureHandler((err) => reject(new Error(err && err.message ? err.message : '呼叫後端失敗')))
+            .webAppDispatch({ key: activeKey, action: action, payload: payload || {} });
+        });
+      }
+
+      function canWrite() {
+        return currentRole === 'contributor' || currentRole === 'owner';
+      }
+
+      function toLocalInputValue(isoStr) {
+        const d = isoStr ? new Date(isoStr) : new Date();
+        if (isNaN(d.getTime())) return '';
+        const pad = (n) => String(n).padStart(2, '0');
+        return (
+          d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
+          'T' + pad(d.getHours()) + ':' + pad(d.getMinutes())
+        );
+      }
+
+      function formatDisplayTime(isoStr) {
+        const d = new Date(isoStr);
+        if (isNaN(d.getTime())) return String(isoStr || '');
+        return d.toLocaleString('zh-TW', { hour12: false });
+      }
+
+      function formatWindowLabel(val) {
+        return val === -1 ? '全部' : String(val) + ' 天';
+      }
+
+      function updateSidebarSummary() {
+        const box = el('statusSummary');
+        box.replaceChildren();
+        const lines = [
+          '讀取：過去 ' + formatWindowLabel(currentMeta.read_past_days) + ' / 未來 ' + formatWindowLabel(currentMeta.read_future_days),
+          '寫入：過去 ' + formatWindowLabel(currentMeta.write_past_days) + ' / 未來 ' + formatWindowLabel(currentMeta.write_future_days),
+          '模式：' + currentMeta.mutation_mode,
+        ];
+        for (let i = 0; i < lines.length; i++) {
+          const span = document.createElement('span');
+          span.textContent = lines[i];
+          box.appendChild(span);
+        }
+      }
+
+      function mapEventsForCalendar() {
+        const showSource = el('chkShowSource').checked;
+        const showVirtual = el('chkShowVirtual').checked;
+        const showCancelled = el('chkShowCancelled').checked;
+        const out = [];
+
+        for (let i = 0; i < rawEventsCache.length; i++) {
+          const ev = rawEventsCache[i];
+          const isVirtual = ev.source_type === 'virtual';
+          if (!isVirtual && !showSource) continue;
+          if (isVirtual && !showVirtual) continue;
+          if (ev.status === 'superseded' && !showCancelled) continue;
+
+          const editable = isVirtual && ev.status === 'active' && canWrite();
+          const classes = [];
+          if (ev.status === 'superseded') classes.push('ev-superseded');
+
+          out.push({
+            id: ev.event_id,
+            title: ev.title,
+            start: ev.start_iso,
+            end: ev.end_iso,
+            allDay: Boolean(ev.is_all_day),
+            editable: editable,
+            backgroundColor: isVirtual ? (ev.color || '#1A73E8') : 'var(--readonly-bg)',
+            borderColor: isVirtual ? (ev.color || '#1A73E8') : 'var(--border)',
+            textColor: isVirtual ? '#ffffff' : 'var(--readonly-text)',
+            classNames: classes,
+            extendedProps: ev,
+          });
+        }
+        return out;
+      }
+
+      function renderCalendarEvents() {
+        if (!calendarInstance) return;
+        calendarInstance.removeAllEvents();
+        calendarInstance.addEventSource(mapEventsForCalendar());
+      }
+
+      function initFullCalendar() {
+        if (calendarInstance) {
+          calendarInstance.destroy();
+        }
+        const defaultView = window.innerWidth <= 768 ? 'listWeek' : 'dayGridMonth';
+        calendarInstance = new FullCalendar.Calendar(el('calendar'), {
+          locale: 'zh-tw',
+          initialView: defaultView,
+          headerToolbar: false,
+          height: '100%',
+          navLinks: true,
+          selectable: canWrite(),
+          selectMirror: true,
+          editable: canWrite(),
+          dayMaxEvents: true,
+          datesSet(info) {
+            el('calTitle').textContent = info.view.title;
+          },
+          eventContent(arg) {
+            const props = arg.event.extendedProps || {};
+            const wrap = document.createElement('div');
+            wrap.className = 'ev-inner';
+            const prefix = props.source_type === 'virtual' ? '' : '🔒 ';
+            const timeText = arg.timeText ? arg.timeText + ' ' : '';
+            wrap.textContent = prefix + timeText + arg.event.title;
+            return { domNodes: [wrap] };
+          },
+          select(info) {
+            if (!canWrite()) return;
+            openEventDialog(null, info.startStr, info.endStr);
+            calendarInstance.unselect();
+          },
+          eventClick(info) {
+            openDetailDialog(info.event.extendedProps);
+          },
+          eventDrop(info) {
+            handleOptimisticReschedule(info);
+          },
+          eventResize(info) {
+            handleOptimisticReschedule(info);
+          },
+        });
+        calendarInstance.render();
+        renderCalendarEvents();
+      }
+
+      async function reloadEvents(forceRefresh) {
+        const res = await callServer('list_events', { force_refresh: Boolean(forceRefresh) });
+        if (!res.ok) {
+          showToast(res.message || '讀取行程失敗', true);
+          return;
+        }
+        applyViewPayload(res.view);
+        renderCalendarEvents();
+      }
+
+      function applyViewPayload(view) {
+        if (!view) return;
+        rawEventsCache = Array.isArray(view.events) ? view.events : [];
+        currentMeta = {
+          read_past_days: view.read_past_days,
+          read_future_days: view.read_future_days,
+          write_past_days: view.write_past_days,
+          write_future_days: view.write_future_days,
+          mutation_mode: view.mutation_mode,
+          timezone: view.timezone,
+        };
+        updateSidebarSummary();
+      }
+
+      async function handleOptimisticReschedule(info) {
+        const evEl = info.el;
+        if (evEl) evEl.classList.add('ev-saving');
+
+        try {
+          const res = await callServer('reschedule_event', {
+            event_id: info.event.id,
+            start_iso: info.event.start.toISOString(),
+            end_iso: (info.event.end || new Date(info.event.start.getTime() + 3600000)).toISOString(),
+          });
+
+          if (!res.ok) {
+            info.revert();
+            showToast(res.message || '調整失敗，已還原位置', true);
+            return;
+          }
+          showToast(
+            res.mode === 'direct_write' ? '已更新行程' : '已作廢舊筆並建立新版行程',
+            false
+          );
+          await reloadEvents(true);
+        } catch (err) {
+          info.revert();
+          showToast(err.message, true);
+        } finally {
+          if (evEl) evEl.classList.remove('ev-saving');
+        }
+      }
+
+      function openEventDialog(existingEvent, defaultStart, defaultEnd) {
+        const dlg = el('eventFormDialog');
+        el('eventFormError').textContent = '';
+
+        if (existingEvent) {
+          editingEventId = existingEvent.event_id;
+          el('eventFormHeading').textContent = '調整虛擬行程';
+          el('evtTitleInput').value = existingEvent.title || '';
+          el('evtStartInput').value = toLocalInputValue(existingEvent.start_iso);
+          el('evtEndInput').value = toLocalInputValue(existingEvent.end_iso);
+          el('evtColorInput').value = existingEvent.color || '#1A73E8';
+        } else {
+          editingEventId = null;
+          el('eventFormHeading').textContent = '建立虛擬行程';
+          el('evtTitleInput').value = '';
+          const now = defaultStart ? new Date(defaultStart) : new Date(Date.now() + 3600000);
+          const end = defaultEnd ? new Date(defaultEnd) : new Date(now.getTime() + 3600000);
+          el('evtStartInput').value = toLocalInputValue(now.toISOString());
+          el('evtEndInput').value = toLocalInputValue(end.toISOString());
+          el('evtColorInput').value = '#1A73E8';
+        }
+        dlg.showModal();
+      }
+
+      function openDetailDialog(ev) {
+        inspectingEvent = ev;
+        const body = el('detailBody');
+        body.replaceChildren();
+
+        const meta = document.createElement('div');
+        meta.className = 'detail-meta';
+
+        const rows = [
+          ['標題', ev.title],
+          ['開始', formatDisplayTime(ev.start_iso)],
+          ['結束', formatDisplayTime(ev.end_iso)],
+          ['來源', ev.source_type === 'virtual' ? 'Aeonics 虛擬行程' : (ev.source_calendar || '原始日曆（唯讀）')],
+          ['狀態', ev.status || 'active'],
+        ];
+        if (ev.parent_event_id) rows.push(['前代版本', ev.parent_event_id]);
+        if (ev.created_by_key) rows.push(['建立者', ev.created_by_key]);
+
+        for (let i = 0; i < rows.length; i++) {
+          const lbl = document.createElement('div');
+          lbl.className = 'detail-label';
+          lbl.textContent = rows[i][0];
+          const val = document.createElement('div');
+          val.textContent = rows[i][1];
+          meta.appendChild(lbl);
+          meta.appendChild(val);
+        }
+        body.appendChild(meta);
+
+        const canEditThis = ev.source_type === 'virtual' && ev.status === 'active' && canWrite();
+        const canDeleteThis =
+          ev.source_type === 'virtual' &&
+          ev.status !== 'deleted' &&
+          (currentRole === 'owner' ||
+            (currentRole === 'contributor' && currentMeta.mutation_mode === 'direct_write'));
+
+        el('detailEditBtn').classList.toggle('hidden', !canEditThis);
+        el('detailDeleteBtn').classList.toggle('hidden', !canDeleteThis);
+        el('eventDetailDialog').showModal();
+      }
+
+      async function openOwnerAdminDialog() {
+        const dlg = el('ownerAdminDialog');
+        const calList = el('adminCalList');
+        calList.replaceChildren();
+        calList.textContent = '載入設定與日曆清單中...';
+        el('adminWarnBanner').classList.add('hidden');
+        el('mintedResultBox').classList.add('hidden');
+        dlg.showModal();
+
+        const res = await callServer('owner_get_admin_data', {});
+        if (!res.ok) {
+          showToast(res.message || '載入管理資料失敗', true);
+          dlg.close();
+          return;
+        }
+
+        const cfg = res.config || {};
+        const selectedSet = new Set(cfg.selected_calendar_ids || []);
+        calList.replaceChildren();
+
+        const cals = res.calendars || [];
+        if (cals.length === 0) {
+          calList.textContent = '目前找不到可讀取的 Google 日曆。';
+        } else {
+          for (let i = 0; i < cals.length; i++) {
+            const c = cals[i];
+            const label = document.createElement('label');
+            label.className = 'layer-item';
+            const chk = document.createElement('input');
+            chk.type = 'checkbox';
+            chk.className = 'admin-cal-chk';
+            chk.value = c.id;
+            chk.checked = selectedSet.has(c.id);
+            const span = document.createElement('span');
+            span.textContent = c.name + (c.is_owned ? '（自有）' : '（共用）');
+            label.appendChild(chk);
+            label.appendChild(span);
+            calList.appendChild(label);
+          }
+        }
+
+        el('adminExtIcsInput').value = (cfg.external_ics_urls || []).join('\n');
+        el('cfgReadPast').value = String(cfg.read_past_days);
+        el('cfgReadFuture').value = String(cfg.read_future_days);
+        el('cfgWritePast').value = String(cfg.write_past_days);
+        el('cfgWriteFuture').value = String(cfg.write_future_days);
+        el('cfgMutationMode').value = cfg.mutation_mode || 'append_tombstone';
+
+        renderAdminKeysList(res.keys || []);
+      }
+
+      function renderAdminKeysList(keys) {
+        const container = el('adminKeyList');
+        container.replaceChildren();
+        for (let i = 0; i < keys.length; i++) {
+          const k = keys[i];
+          const row = document.createElement('div');
+          row.className = 'key-row';
+
+          const info = document.createElement('div');
+          info.textContent = k.key_name + ' [' + k.role + '] · ' + k.key_prefix + '... · ' + (k.is_active ? '啟用' : '已停用');
+          row.appendChild(info);
+
+          if (k.is_active) {
+            const revBtn = document.createElement('button');
+            revBtn.type = 'button';
+            revBtn.className = 'btn btn-danger';
+            revBtn.style.padding = '3px 9px';
+            revBtn.textContent = '停用';
+            revBtn.addEventListener('click', async () => {
+              const r = await callServer('revoke_key', { target: k.key_prefix });
+              if (!r.ok) {
+                showToast(r.message || '停用失敗', true);
+                return;
+              }
+              showToast('已停用金鑰 ' + k.key_name, false);
+              const refreshed = await callServer('owner_get_admin_data', {});
+              if (refreshed.ok) renderAdminKeysList(refreshed.keys || []);
+            });
+            row.appendChild(revBtn);
+          }
+          container.appendChild(row);
+        }
+      }
+
+      function handleLogout() {
+        activeKey = null;
+        currentRole = 'readonly';
+        rawEventsCache = [];
+        if (calendarInstance) {
+          calendarInstance.destroy();
+          calendarInstance = null;
+        }
+        el('keyInput').value = '';
+        el('loginError').textContent = '';
+        el('appView').classList.add('hidden');
+        el('loginView').classList.remove('hidden');
+        el('keyInput').focus();
+      }
+
+      /* 事件綁定 */
+      el('loginForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const candidate = el('keyInput').value.trim();
+        if (!candidate) return;
+
+        el('loginError').textContent = '';
+        el('loginSubmitBtn').disabled = true;
+
+        try {
+          const res = await enterCalendarWithKey(candidate);
+          if (!res.ok) {
+            el('loginError').textContent = res.message || '驗證失敗';
+          }
+        } catch (err) {
+          activeKey = null;
+          el('loginError').textContent = err.message;
+        } finally {
+          el('loginSubmitBtn').disabled = false;
+        }
+      });
+
+      el('setupWizardForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        el('wizardError').textContent = '';
+        el('btnCompleteSetup').disabled = true;
+
+        const selectedIds = [];
+        document.querySelectorAll('.wizard-cal-chk:checked').forEach((chk) => {
+          selectedIds.push(chk.value);
+        });
+        const extLines = el('wizardExtIcs').value
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+
+        const payload = {
+          selected_calendar_ids: selectedIds,
+          external_ics_urls: extLines,
+          read_future_days: Number(el('wizardReadFuture').value),
+          write_future_days: Number(el('wizardWriteFuture').value),
+          mutation_mode: el('wizardMutationMode').value,
+          web_app_url: el('wizardWebAppUrl').value.trim(),
+        };
+
+        try {
+          const res = await callServer('complete_first_run_setup', payload);
+          if (!res.ok) {
+            el('wizardError').textContent = res.message || '開通失敗';
+            return;
+          }
+          el('doneIcsUrl').value = res.ics_subscribe_url || '';
+          el('doneAiPrompt').value = res.ai_agent_prompt || '';
+          el('doneOwnerKey').value = res.owner_key || '';
+          mintedOwnerKeyBuffer = res.owner_key || null;
+
+          const warnEl = el('setupDoneWarn');
+          if (Array.isArray(res.warnings) && res.warnings.length > 0) {
+            warnEl.textContent = res.warnings.join(' ');
+            warnEl.classList.remove('hidden');
+          } else {
+            warnEl.classList.add('hidden');
+          }
+
+          el('setupWizardView').classList.add('hidden');
+          el('setupDoneView').classList.remove('hidden');
+        } catch (err) {
+          el('wizardError').textContent = err.message;
+        } finally {
+          el('btnCompleteSetup').disabled = false;
+        }
+      });
+
+      document.querySelectorAll('.copy-target-btn').forEach((btn) => {
+        btn.addEventListener('click', () => copyFieldText(btn.dataset.copyTarget));
+      });
+
+      el('btnEnterCalendarAfterSetup').addEventListener('click', async () => {
+        if (!mintedOwnerKeyBuffer) return;
+        const k = mintedOwnerKeyBuffer;
+        mintedOwnerKeyBuffer = null;
+        await enterCalendarWithKey(k);
+      });
+
+      el('btnLogout').addEventListener('click', handleLogout);
+      el('toggleSidebarBtn').addEventListener('click', () => {
+        el('sidebar').classList.toggle('collapsed-mobile');
+      });
+      el('btnToday').addEventListener('click', () => calendarInstance && calendarInstance.today());
+      el('btnPrev').addEventListener('click', () => calendarInstance && calendarInstance.prev());
+      el('btnNext').addEventListener('click', () => calendarInstance && calendarInstance.next());
+      el('btnRefresh').addEventListener('click', () => reloadEvents(true));
+      el('btnOpenCreate').addEventListener('click', () => openEventDialog(null));
+      el('btnOwnerAdmin').addEventListener('click', openOwnerAdminDialog);
+
+      document.querySelectorAll('.view-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (calendarInstance) calendarInstance.changeView(btn.dataset.view);
+        });
+      });
+
+      ['chkShowSource', 'chkShowVirtual', 'chkShowCancelled'].forEach((id) => {
+        el(id).addEventListener('change', renderCalendarEvents);
+      });
+
+      el('eventForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        el('eventFormError').textContent = '';
+        const startVal = el('evtStartInput').value;
+        const endVal = el('evtEndInput').value;
+        const startDate = new Date(startVal);
+        const endDate = new Date(endVal);
+        if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
+          el('eventFormError').textContent = '請輸入有效的起訖時間。';
+          return;
+        }
+
+        const payload = {
+          title: el('evtTitleInput').value.trim(),
+          start_iso: startDate.toISOString(),
+          end_iso: endDate.toISOString(),
+          color: el('evtColorInput').value,
+        };
+
+        el('eventFormSubmitBtn').disabled = true;
+        try {
+          let res;
+          if (editingEventId) {
+            payload.event_id = editingEventId;
+            res = await callServer('reschedule_event', payload);
+          } else {
+            res = await callServer('create_event', payload);
+          }
+          if (!res.ok) {
+            el('eventFormError').textContent = res.message || '儲存失敗';
+            return;
+          }
+          el('eventFormDialog').close();
+          showToast(res.deduped ? '已攔截重複行程（回傳既有筆）' : '已儲存行程', false);
+          await reloadEvents(true);
+        } catch (err) {
+          el('eventFormError').textContent = err.message;
+        } finally {
+          el('eventFormSubmitBtn').disabled = false;
+        }
+      });
+
+      el('detailEditBtn').addEventListener('click', () => {
+        if (!inspectingEvent) return;
+        const target = inspectingEvent;
+        el('eventDetailDialog').close();
+        openEventDialog(target);
+      });
+
+      el('detailDeleteBtn').addEventListener('click', () => {
+        if (!inspectingEvent) return;
+        el('confirmDeleteText').textContent = '即將刪除「' + inspectingEvent.title + '」，此操作會寫入 Audit_Log。';
+        el('eventDetailDialog').close();
+        el('confirmDeleteDialog').showModal();
+      });
+
+      el('confirmDeleteDialog').addEventListener('close', async () => {
+        const dlg = el('confirmDeleteDialog');
+        const choice = dlg.returnValue;
+        dlg.returnValue = '';
+        if (choice !== 'confirm' || !inspectingEvent) return;
+
+        const res = await callServer('delete_event', { event_id: inspectingEvent.event_id });
+        if (!res.ok) {
+          showToast(res.message || '刪除失敗', true);
+          return;
+        }
+        showToast('已刪除虛擬行程', false);
+        await reloadEvents(true);
+      });
+
+      el('btnSaveAdminConfig').addEventListener('click', async () => {
+        const selectedIds = [];
+        document.querySelectorAll('.admin-cal-chk:checked').forEach((chk) => {
+          selectedIds.push(chk.value);
+        });
+        const extLines = el('adminExtIcsInput').value
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+
+        const patch = {
+          selected_calendar_ids: selectedIds,
+          external_ics_urls: extLines,
+          read_past_days: Number(el('cfgReadPast').value),
+          read_future_days: Number(el('cfgReadFuture').value),
+          write_past_days: Number(el('cfgWritePast').value),
+          write_future_days: Number(el('cfgWriteFuture').value),
+          mutation_mode: el('cfgMutationMode').value,
+        };
+
+        const res = await callServer('update_config', patch);
+        if (!res.ok) {
+          showToast(res.message || '更新設定失敗', true);
+          return;
+        }
+        const warnBanner = el('adminWarnBanner');
+        if (Array.isArray(res.warnings) && res.warnings.length > 0) {
+          warnBanner.textContent = res.warnings.join(' ');
+          warnBanner.classList.remove('hidden');
+        } else {
+          warnBanner.classList.add('hidden');
+        }
+        showToast('已儲存系統設定', false);
+        await reloadEvents(true);
+      });
+
+      el('btnMintKey').addEventListener('click', async () => {
+        const name = el('newKeyName').value.trim();
+        const role = el('newKeyRole').value;
+        if (!name) {
+          showToast('請輸入金鑰名稱', true);
+          return;
+        }
+        const res = await callServer('create_key', { key_name: name, role: role });
+        if (!res.ok) {
+          showToast(res.message || '建立金鑰失敗', true);
+          return;
+        }
+        if (res.ai_agent_prompt) {
+          el('mintedResultLabel').textContent = 'AI Agent 一鍵接入指令（整段複製貼給你的 AI 即可，僅顯示這次）';
+          el('mintedKeyOutput').value = res.ai_agent_prompt;
+        } else if (res.ics_subscribe_url) {
+          el('mintedResultLabel').textContent = '日曆軟體 .ics 訂閱網址（整行複製貼進 Rainlendar / 手機日曆，僅顯示這次）';
+          el('mintedKeyOutput').value = res.ics_subscribe_url;
+        } else {
+          el('mintedResultLabel').textContent = '剛建立的 Owner 金鑰（僅顯示這一次，請立刻複製保存）';
+          el('mintedKeyOutput').value = res.key.raw_key;
+        }
+        el('mintedResultBox').classList.remove('hidden');
+        el('newKeyName').value = '';
+        const refreshed = await callServer('owner_get_admin_data', {});
+        if (refreshed.ok) renderAdminKeysList(refreshed.keys || []);
+      });
+
+      el('btnCopyMinted').addEventListener('click', () => copyFieldText('mintedKeyOutput'));
+
+      /* 關閉 Dialog 按鈕與舊版瀏覽器 light-dismiss 降級（遵循 modern-web-guidance dialog 規範） */
+      document.querySelectorAll('[data-close-dialog]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const targetDlg = el(btn.dataset.closeDialog);
+          if (targetDlg) targetDlg.close();
+        });
+      });
+
+      document.querySelectorAll('dialog').forEach((dlg) => {
+        dlg.addEventListener('close', () => {
+          dlg.returnValue = '';
+        });
+      });
+
+      if (!('closedBy' in HTMLDialogElement.prototype)) {
+        const outside = (e, dialog) => {
+          const r = dialog.getBoundingClientRect();
+          return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+        };
+        document.querySelectorAll('dialog[closedby="any"]').forEach((dlg) => {
+          let pressedOutside = false;
+          dlg.addEventListener('pointerdown', (e) => { pressedOutside = outside(e, dlg); });
+          dlg.addEventListener('pointerup', (e) => {
+            if (pressedOutside && outside(e, dlg)) dlg.close();
+          });
+        });
+      }
+
+      /* 鍵盤快捷鍵 */
+      document.addEventListener('keydown', (e) => {
+        if (!activeKey || document.querySelector('dialog[open]')) return;
+        const tag = (e.target && e.target.tagName) || '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        const k = e.key.toLowerCase();
+        if (k === 't' && calendarInstance) calendarInstance.today();
+        else if (k === 'm' && calendarInstance) calendarInstance.changeView('dayGridMonth');
+        else if (k === 'w' && calendarInstance) calendarInstance.changeView('timeGridWeek');
+        else if (k === 'd' && calendarInstance) calendarInstance.changeView('timeGridDay');
+        else if (k === 'c' && canWrite()) openEventDialog(null);
+      });
+
+      checkInitialSetupMode();
+    })();
+  </script>
+</body>
+</html>

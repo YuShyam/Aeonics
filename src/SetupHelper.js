@@ -53,6 +53,23 @@ function resolveWebAppExecUrl_(overrideUrl) {
 }
 
 /**
+ * 儲存合法的 Web App /exec 網址至 Script Properties。
+ *
+ * @param {string} url 待儲存的網址
+ * @returns {boolean} 是否格式合法並已儲存
+ */
+function saveWebAppExecUrlIfValid(url) {
+  if (typeof url === 'string' && VALID_EXEC_URL_PATTERN_.test(url.trim())) {
+    PropertiesService.getScriptProperties().setProperty(
+      SCRIPT_PROP_KEYS.WEB_APP_URL,
+      url.trim()
+    );
+    return true;
+  }
+  return false;
+}
+
+/**
  * 產生可直接複製貼給任何 AI Agent（Claude / ChatGPT / Gemini / OpenClaw / n8n）的完整接入指令。
  *
  * @param {string} [webAppUrl] 已部署的 /exec 網址
@@ -102,6 +119,16 @@ function buildAiAgentPrompt(webAppUrl, contributorKey, config) {
   lines.push('- 若收到 `RANGE_REJECTED` 代表超出時間窗口，請直接告知使用者而非反覆重試。');
 
   return lines.join('\n');
+}
+
+/**
+ * 【新手單一入口】一鍵初始化試算表分頁、產生 Pepper 並安裝 onEdit 快取清除觸發器。
+ *
+ * @param {string} [spreadsheetId] 目標 Google Sheet ID（從試算表開啟 Apps Script 時可不填）
+ * @returns {{init: Object, trigger: Object}} 初始化與觸發器結果
+ */
+function init(spreadsheetId) {
+  return setupStep1_Init(spreadsheetId);
 }
 
 /**
@@ -267,7 +294,9 @@ function setupShowSubscriptionInfo() {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     resolveWebAppExecUrl_,
+    saveWebAppExecUrlIfValid,
     buildAiAgentPrompt,
+    init,
     setupStep1_Init,
     setupStep2_ListMyCalendars,
     setupStep3_MintInitialKeys,

@@ -443,6 +443,100 @@
 </head>
 <body>
 
+  <!-- 0A. 首次開通精靈（僅在尚未產生任何金鑰時自動出現，開通後立即鎖定） -->
+  <section id="setupWizardView" class="login-wrap hidden">
+    <div class="login-card" style="max-width: 620px;">
+      <h1>Aeonics 快速開通精靈</h1>
+      <p>勾選你要聚合的唯讀日曆，按下開通後會自動產出安全金鑰、日曆訂閱連結與 AI Agent 一鍵指令。</p>
+      <form id="setupWizardForm">
+        <div class="field">
+          <label>1. 勾選 Google 日曆（唯讀來源）</label>
+          <div id="wizardCalList" class="cal-check-list">載入日曆中...</div>
+        </div>
+        <div class="field">
+          <label for="wizardExtIcs">2. 外部 HTTPS .ics 訂閱網址（選填，每行一條，可放 Outlook / iCloud）</label>
+          <textarea id="wizardExtIcs" placeholder="https://outlook.office365.com/owa/calendar/.../calendar.ics"></textarea>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="wizardReadFuture">3. 讀取未來天數</label>
+            <select id="wizardReadFuture">
+              <option value="7">7 天</option>
+              <option value="14" selected>14 天（預設）</option>
+              <option value="30">30 天</option>
+              <option value="60">60 天</option>
+              <option value="90">90 天</option>
+              <option value="365">365 天</option>
+              <option value="-1">全部（上限 1095 天）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="wizardWriteFuture">4. 允許寫入未來天數</label>
+            <select id="wizardWriteFuture">
+              <option value="7">7 天</option>
+              <option value="14" selected>14 天（預設）</option>
+              <option value="30">30 天</option>
+              <option value="60">60 天</option>
+              <option value="90">90 天</option>
+              <option value="365">365 天</option>
+              <option value="-1">全部（上限 1095 天）</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="wizardMutationMode">5. 虛擬行程修改模式</label>
+            <select id="wizardMutationMode">
+              <option value="append_tombstone" selected>留痕防誤刪（舊筆標 [已取消]）</option>
+              <option value="direct_write">直接改刪（畫面清爽）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="wizardWebAppUrl">6. 本頁 /exec 網址（自動帶入或貼上）</label>
+            <input id="wizardWebAppUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec">
+          </div>
+        </div>
+        <div id="wizardError" class="form-error" aria-live="polite"></div>
+        <button id="btnCompleteSetup" type="submit" class="btn btn-primary" style="width: 100%;">一鍵完成開通（自動建立金鑰與 AI 指令）</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- 0B. 首次開通完成輸出畫面 -->
+  <section id="setupDoneView" class="login-wrap hidden">
+    <div class="login-card" style="max-width: 660px;">
+      <h1>開通完成！請保存以下資訊</h1>
+      <p>金鑰明文僅顯示這一次。之後想調整設定或新增金鑰，進入日曆後點右上角「管理設定」即可。</p>
+      <div id="setupDoneWarn" class="warn-banner hidden"></div>
+
+      <div class="field">
+        <div style="display: flex; align-items: center; justify-content: space-between;">
+          <label for="doneIcsUrl" style="margin: 0;">1) 給日曆軟體訂閱的 .ics 網址（Rainlendar / 手機行事曆）</label>
+          <button type="button" class="btn copy-target-btn" data-copy-target="doneIcsUrl" style="padding: 3px 10px;">一鍵複製</button>
+        </div>
+        <input id="doneIcsUrl" type="text" readonly style="font-family: monospace; font-size: 12px;">
+      </div>
+
+      <div class="field">
+        <div style="display: flex; align-items: center; justify-content: space-between;">
+          <label for="doneAiPrompt" style="margin: 0;">2) 給 AI Agent 的一鍵接入指令（整段複製貼給你的 AI 即可）</label>
+          <button type="button" class="btn copy-target-btn" data-copy-target="doneAiPrompt" style="padding: 3px 10px;">一鍵複製</button>
+        </div>
+        <textarea id="doneAiPrompt" readonly style="min-height: 150px; font-family: monospace; font-size: 12px;"></textarea>
+      </div>
+
+      <div class="field">
+        <div style="display: flex; align-items: center; justify-content: space-between;">
+          <label for="doneOwnerKey" style="margin: 0;">3) Owner 管理員登入金鑰（下次打開本網頁登入用）</label>
+          <button type="button" class="btn copy-target-btn" data-copy-target="doneOwnerKey" style="padding: 3px 10px;">一鍵複製</button>
+        </div>
+        <input id="doneOwnerKey" type="text" readonly style="font-family: monospace; font-size: 12px;">
+      </div>
+
+      <button id="btnEnterCalendarAfterSetup" type="button" class="btn btn-primary" style="width: 100%;">直接進入我的 Aeonics 日曆</button>
+    </div>
+  </section>
+
   <!-- 1. 登入遮罩：金鑰僅存於前端記憶體變數，絕不放 URL 或任何瀏覽器本地儲存 -->
   <section id="loginView" class="login-wrap">
     <div class="login-card">
@@ -740,9 +834,88 @@
       let calendarInstance = null;
       let editingEventId = null;
       let inspectingEvent = null;
+      let mintedOwnerKeyBuffer = null;
       let toastTimer = null;
 
       const el = (id) => document.getElementById(id);
+
+      async function copyFieldText(fieldId) {
+        const box = el(fieldId);
+        const val = box && box.value;
+        if (!val) return;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(val);
+          } else {
+            box.select();
+            document.execCommand('copy');
+          }
+          showToast('已複製到剪貼簿', false);
+        } catch (err) {
+          box.select();
+          showToast('請按 Ctrl+C 手動複製內容', true);
+        }
+      }
+
+      async function enterCalendarWithKey(keyStr) {
+        activeKey = keyStr;
+        const res = await callServer('bootstrap', {});
+        if (!res.ok) {
+          activeKey = null;
+          return res;
+        }
+        currentRole = res.role;
+        el('roleBadge').textContent = res.role + ' (' + res.key_name + ')';
+        el('btnOpenCreate').classList.toggle('hidden', !canWrite());
+        el('btnOwnerAdmin').classList.toggle('hidden', currentRole !== 'owner');
+        applyViewPayload(res.view);
+
+        el('setupWizardView').classList.add('hidden');
+        el('setupDoneView').classList.add('hidden');
+        el('loginView').classList.add('hidden');
+        el('appView').classList.remove('hidden');
+        initFullCalendar();
+        return res;
+      }
+
+      function renderWizardCalendars(cals) {
+        const listEl = el('wizardCalList');
+        listEl.replaceChildren();
+        if (!Array.isArray(cals) || cals.length === 0) {
+          listEl.textContent = '目前找不到 Google 日曆，可直接於下方貼入外部 .ics 或稍後再設定。';
+          return;
+        }
+        for (let i = 0; i < cals.length; i++) {
+          const c = cals[i];
+          const label = document.createElement('label');
+          label.className = 'layer-item';
+          const chk = document.createElement('input');
+          chk.type = 'checkbox';
+          chk.className = 'wizard-cal-chk';
+          chk.value = c.id;
+          const span = document.createElement('span');
+          span.textContent = c.name + (c.is_owned ? '（自有）' : '（共用）');
+          label.appendChild(chk);
+          label.appendChild(span);
+          listEl.appendChild(label);
+        }
+      }
+
+      async function checkInitialSetupMode() {
+        try {
+          const res = await callServer('check_setup_status', {});
+          if (res && res.ok && res.setup_required) {
+            renderWizardCalendars(res.calendars || []);
+            if (res.web_app_url && res.web_app_url.indexOf('https://') === 0) {
+              el('wizardWebAppUrl').value = res.web_app_url;
+            }
+            el('loginView').classList.add('hidden');
+            el('setupWizardView').classList.remove('hidden');
+          }
+        } catch (err) {
+          // 無法取得狀態時保留標準登入畫面
+        }
+      }
 
       function showToast(msg, isError) {
         const toast = el('toast');
@@ -1118,30 +1291,80 @@
 
         el('loginError').textContent = '';
         el('loginSubmitBtn').disabled = true;
-        activeKey = candidate;
 
         try {
-          const res = await callServer('bootstrap', {});
+          const res = await enterCalendarWithKey(candidate);
           if (!res.ok) {
-            activeKey = null;
             el('loginError').textContent = res.message || '驗證失敗';
-            return;
           }
-          currentRole = res.role;
-          el('roleBadge').textContent = res.role + ' (' + res.key_name + ')';
-          el('btnOpenCreate').classList.toggle('hidden', !canWrite());
-          el('btnOwnerAdmin').classList.toggle('hidden', currentRole !== 'owner');
-          applyViewPayload(res.view);
-
-          el('loginView').classList.add('hidden');
-          el('appView').classList.remove('hidden');
-          initFullCalendar();
         } catch (err) {
           activeKey = null;
           el('loginError').textContent = err.message;
         } finally {
           el('loginSubmitBtn').disabled = false;
         }
+      });
+
+      el('setupWizardForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        el('wizardError').textContent = '';
+        el('btnCompleteSetup').disabled = true;
+
+        const selectedIds = [];
+        document.querySelectorAll('.wizard-cal-chk:checked').forEach((chk) => {
+          selectedIds.push(chk.value);
+        });
+        const extLines = el('wizardExtIcs').value
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+
+        const payload = {
+          selected_calendar_ids: selectedIds,
+          external_ics_urls: extLines,
+          read_future_days: Number(el('wizardReadFuture').value),
+          write_future_days: Number(el('wizardWriteFuture').value),
+          mutation_mode: el('wizardMutationMode').value,
+          web_app_url: el('wizardWebAppUrl').value.trim(),
+        };
+
+        try {
+          const res = await callServer('complete_first_run_setup', payload);
+          if (!res.ok) {
+            el('wizardError').textContent = res.message || '開通失敗';
+            return;
+          }
+          el('doneIcsUrl').value = res.ics_subscribe_url || '';
+          el('doneAiPrompt').value = res.ai_agent_prompt || '';
+          el('doneOwnerKey').value = res.owner_key || '';
+          mintedOwnerKeyBuffer = res.owner_key || null;
+
+          const warnEl = el('setupDoneWarn');
+          if (Array.isArray(res.warnings) && res.warnings.length > 0) {
+            warnEl.textContent = res.warnings.join(' ');
+            warnEl.classList.remove('hidden');
+          } else {
+            warnEl.classList.add('hidden');
+          }
+
+          el('setupWizardView').classList.add('hidden');
+          el('setupDoneView').classList.remove('hidden');
+        } catch (err) {
+          el('wizardError').textContent = err.message;
+        } finally {
+          el('btnCompleteSetup').disabled = false;
+        }
+      });
+
+      document.querySelectorAll('.copy-target-btn').forEach((btn) => {
+        btn.addEventListener('click', () => copyFieldText(btn.dataset.copyTarget));
+      });
+
+      el('btnEnterCalendarAfterSetup').addEventListener('click', async () => {
+        if (!mintedOwnerKeyBuffer) return;
+        const k = mintedOwnerKeyBuffer;
+        mintedOwnerKeyBuffer = null;
+        await enterCalendarWithKey(k);
       });
 
       el('btnLogout').addEventListener('click', handleLogout);
@@ -1300,23 +1523,7 @@
         if (refreshed.ok) renderAdminKeysList(refreshed.keys || []);
       });
 
-      el('btnCopyMinted').addEventListener('click', async () => {
-        const box = el('mintedKeyOutput');
-        const val = box.value;
-        if (!val) return;
-        try {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(val);
-          } else {
-            box.select();
-            document.execCommand('copy');
-          }
-          showToast('已複製到剪貼簿', false);
-        } catch (err) {
-          box.select();
-          showToast('請按 Ctrl+C 手動複製上方內容', true);
-        }
-      });
+      el('btnCopyMinted').addEventListener('click', () => copyFieldText('mintedKeyOutput'));
 
       /* 關閉 Dialog 按鈕與舊版瀏覽器 light-dismiss 降級（遵循 modern-web-guidance dialog 規範） */
       document.querySelectorAll('[data-close-dialog]').forEach((btn) => {
@@ -1358,6 +1565,8 @@
         else if (k === 'd' && calendarInstance) calendarInstance.changeView('timeGridDay');
         else if (k === 'c' && canWrite()) openEventDialog(null);
       });
+
+      checkInitialSetupMode();
     })();
   </script>
 </body>

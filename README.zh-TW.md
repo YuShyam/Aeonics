@@ -35,9 +35,15 @@ Aeonics 是架在原生行事曆與 AI Agent、外部工具之間的安全沙盒
 Aeonics/
 ├── .github/
 │   └── FUNDING.yml               # GitHub Sponsors / Ko-fi 設定
+├── dist-gas/                     # 免拆檔、貼上兩個檔案就能部署的懶人包
+│   ├── Aeonics_AllInOne.gs       # 貼進 Code.gs
+│   ├── WebUI.html                # 貼進 WebUI.html
+│   └── appsscript.json           # 鎖定 calendar.readonly 最小權限設定
 ├── docs/
 │   └── SPEC.md                   # 系統規格說明書
-├── src/                          # GAS 原始碼（可直接 clasp push）
+├── scripts/
+│   └── bundle-gas.js             # 由 src/ 產生單檔懶人包的打包腳本
+├── src/                          # 模組化原始碼（適合 clasp push）
 │   ├── appsscript.json           # 鎖定 calendar.readonly 最小權限
 │   ├── Constants.js              # 工作表表頭、角色、四象限邊界、公式注入消毒
 │   ├── CacheHelper.js            # CacheService JSON 封裝（含 95 KB 上限保護）
@@ -50,56 +56,46 @@ Aeonics/
 │   ├── EventEngine.js            # 時間窗口、重複攔截、Overbooking、改期／直改引擎
 │   ├── IcsBuilder.js             # RFC 5545 .ics 產生器（STATUS:CANCELLED / 折行 / 跳脫）
 │   ├── GatewayApi.js             # Web App 入口（doGet / doPost）
-│   ├── SetupHelper.js            # 編輯器一鍵精靈（初始化、列出日曆 ID、產三組起始金鑰）
-│   ├── WebAppController.js       # Web UI 後端 RPC 橋接層
-│   └── WebUI.html                # FullCalendar v6 前端介面（樂觀更新、Owner 管理控制台）
+│   ├── SetupHelper.js            # init() 與一鍵產 AI 指令／列出日曆工具
+│   ├── WebAppController.js       # Web UI 後端 RPC 與首次開通精靈
+│   └── WebUI.html                # FullCalendar v6 前端介面（開通精靈、日曆與 Owner 控制台）
 ├── tests/
 │   ├── gasMock.js                # 本地 Node.js GAS 服務模擬層
 │   ├── phase1.test.js            # Phase 1 資料層與資安測試
 │   ├── phase2.test.js            # Phase 2 引擎、聚合、ICS 與 RBAC API 測試
-│   └── phase3.test.js            # Phase 3 Web UI 橋接與資安靜態檢查測試
+│   └── phase3.test.js            # Phase 3 Web UI、開通精靈與資安靜態檢查測試
 ├── LICENSE                       # GNU AGPL-3.0
 ├── .clasp.json.example
 └── .gitignore
 ```
 
-## 新手上路：4 步驟完成部署
+## 新手上路：只貼 2 個檔案，3 步驟完成
 
-### 步驟 1：初始化試算表
-1. 建立一份新的 Google Sheet，複製網址列裡的試算表 ID（`/d/<SPREADSHEET_ID>/edit`）。
-2. 從試算表上方選單打開「擴充功能 → Apps Script」，將 `.clasp.json.example` 複製成 `.clasp.json` 並填入 Script ID 執行 `clasp push`（或直接把 `src/` 裡的檔案貼進編輯器）。
-3. 在編輯器上方選擇 `setupStep1_Init` 按下「執行」（若是從試算表開出來的綁定腳本，不用填參數；獨立腳本則請改呼叫 `initializeGateway('你的_SPREADSHEET_ID')` 與 `installOnEditTrigger()`）。
-   * 這一步會建好 5 張工作表、產生 256-bit `VCG_KEY_PEPPER`，並裝好 `onEdit` 觸發器。
+### 步驟 1：貼上 2 個檔案並執行 `init`
+1. 建立一份新的 Google Sheet，點上方選單「擴充功能 → Apps Script」。
+2. 把 [dist-gas/Aeonics_AllInOne.gs](dist-gas/Aeonics_AllInOne.gs) 全選貼進 `Code.gs`。
+3. 點左側「檔案 ＋ → HTML」，命名 **`WebUI`**，貼進 [dist-gas/WebUI.html](dist-gas/WebUI.html)。
+4. （建議）到「專案設定 → 勾選在編輯器中顯示『appsscript.json』資訊清單檔案」，貼入 [dist-gas/appsscript.json](dist-gas/appsscript.json) 把 Google 日曆鎖成唯讀權限。
+5. 上方工具列選 `init` 按 **「執行」**，自動建好 5 張分頁、Pepper 與 `onEdit` 觸發器。
 
-### 步驟 2：設定你要聚合的 A / B 原始日曆
-* **懶人做法**：在編輯器執行 `setupStep2_ListMyCalendars`，執行記錄會把帳號裡所有可讀的 Google 日曆連同 JSON 陣列一起印出來，直接整行複製貼進試算表 `System_Config` 分頁的 `selected_calendar_ids` 即可。
-* **手動找 ID（對照 Google 日曆設定頁）**：在 Google Calendar 左側點日曆旁的「⋮ → 設定和共用」，拉到「整合日曆」區塊，只看 **日曆 ID**（格式為你的信箱或 `xxxx@group.calendar.google.com`）：
-  * **公開網址**（`/embed?...`）→ 不要用。
-  * **公開網址 ics**（`/public/basic.ics`）→ 不要用（必須把日曆公開才讀得到）。
-  * **非公開網址 ics**（`/private-.../basic.ics`）→ 只有要聚合「非本帳號日曆」或 Outlook、iCloud、Fastmail 等跨平台行事曆時才需要，貼進 `System_Config` 分頁的 `external_ics_urls`。
+*(若熟悉 `clasp`，也可複製 `.clasp.json.example` 成 `.clasp.json` 直接從 `src/` 執行 `clasp push`，再執行一次 `init`。)*
 
-### 步驟 3：部署成 Web App
+### 步驟 2：部署成 Web App
 1. 點右上角「部署 → 新增部署作業 → 網頁應用程式」。
 2. 執行身分選「我」，存取權限選「所有人」。
 3. 從「部署 → 管理部署作業」複製永久網址（`https://script.google.com/macros/s/<DEPLOY_ID>/exec`）。
-   * 注意：不要在瀏覽器點開後去複製網址列的 `script.googleusercontent.com/macros/echo?...`，那是會過期的暫時轉導網址。
-4. （選用）到「專案設定 → 指令碼屬性」新增 `VCG_WEB_APP_URL` 並貼入該 `/exec` 網址，之後精靈就會自動組出完整訂閱連結。
+   * 注意：不要在瀏覽器點開後去複製網址列的 `script.googleusercontent.com/macros/echo?...`，那是會過期的暫時網址。
 
-### 步驟 4：產出三種金鑰並取得 `.ics` 訂閱網址
+### 步驟 3：打開網頁，一鍵完成開通
+直接用瀏覽器打開這串 `/exec` 網址。因為還沒建立過任何金鑰，系統會自動顯示 **「Aeonics 快速開通精靈」**：
+1. 勾選你要聚合的 Google 日曆（有 Outlook / iCloud 的 HTTPS `.ics` 網址也能一併貼進去）。
+2. 按 **「一鍵完成開通」**，系統會自動產生三把金鑰，並直接在畫面上提供 3 組一鍵複製卡片：
+   * **`.ics` 訂閱網址**：貼進 Rainlendar 或手機日曆。
+   * **AI Agent 接入指令**：整段複製直接貼給 Claude、ChatGPT、Gemini 或 n8n 即可開始對接。
+   * **Owner 登入金鑰**：之後打開這頁登入管理用。
+3. 按下「直接進入我的 Aeonics 日曆」即可開始使用（開通精靈完成後會自動永久鎖定，不會再暴露給外人）。
 
-因為 Web App 對外開放，金鑰就是用來區分「誰能看、誰能改」的門禁卡：
-
-| 金鑰角色（`role`） | 前綴 | 給誰用 | 權限範圍 |
-| :--- | :--- | :--- | :--- |
-| `readonly` | `vcg_ro_...` | Rainlendar、手機日曆 | 只能訂閱 `.ics` 唯讀檢視 |
-| `contributor` | `vcg_ct_...` | AI Agent、自動化腳本 | 讀取混合行程，並在時間窗口內新增或改期虛擬行程 |
-| `owner` | `vcg_ow_...` | 你自己（管理員） | 全部權限：改設定、發／撤銷金鑰與刪除 |
-
-在 Apps Script 編輯器選擇 `setupStep3_MintInitialKeys` 按下「執行」，打開下方的「執行記錄」：
-1. 第一段就是 **可以直接整行複製貼進 Rainlendar / 手機行事曆的 `.ics` 訂閱網址**（`<exec_url>?format=ics&key=vcg_ro_...`）。
-2. 第二、三段會印出 `contributor` 與 `owner` 金鑰。**明文只顯示這一次**（試算表只存雜湊），請立刻複製保存。
-
-之後隨時可執行 `setupShowSubscriptionInfo` 查看目前啟用中的金鑰前綴、時間窗口與 `.ics` 格式。
+*(如果只是想手動在試算表 `System_Config` 填外部日曆，Google 日曆請用「日曆 ID」，Outlook / iCloud 等跨平台才用「非公開網址 ics」。)*
 
 ## API 呼叫範例（給 AI Agent 與自動化腳本）
 

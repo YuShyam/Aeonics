@@ -160,4 +160,60 @@ describe('Phase 3: FullCalendar Web UI 與後端 RPC 橋接', () => {
     assert.equal(html.includes('integrity="sha384-'), true);
     assert.equal(html.includes('overscroll-behavior: contain'), true);
   });
+
+  it('首次開通精靈：init() + check_setup_status + complete_first_run_setup 完成後應永久鎖定並可直接登入', () => {
+    // 獨立乾淨環境（尚未建立任何金鑰）
+    const freshEnv = installGasMocks();
+    const freshApi = loadPhase1Modules();
+    freshApi.init('mock-spreadsheet-id-001');
+
+    freshEnv.calendars.set('cal1@gmail.com', {
+      getName: () => '主要日曆',
+      isOwnedByMe: () => true,
+      getEvents: () => [],
+    });
+
+    // 1. 首次檢查應回傳 setup_required: true 與日曆清單
+    const statusBefore = freshApi.webAppDispatch({ action: 'check_setup_status' });
+    assert.equal(statusBefore.ok, true);
+    assert.equal(statusBefore.setup_required, true);
+    assert.equal(statusBefore.calendars.length, 1);
+
+    // 2. 一鍵完成開通：寫入勾選日曆、自動建立 3 把金鑰並產出 .ics 與 AI 指令
+    const setupRes = freshApi.webAppDispatch({
+      action: 'complete_first_run_setup',
+      payload: {
+        selected_calendar_ids: ['cal1@gmail.com'],
+        read_future_days: 30,
+        write_future_days: 14,
+        mutation_mode: 'append_tombstone',
+        web_app_url: 'https://script.google.com/macros/s/fresh-deploy/exec',
+      },
+    });
+    assert.equal(setupRes.ok, true);
+    assert.match(setupRes.ics_subscribe_url, /\?format=ics&key=vcg_ro_[a-f0-9]{64}$/);
+    assert.ok(setupRes.ai_agent_prompt.includes('list_events'));
+    assert.match(setupRes.owner_key, /^vcg_ow_[a-f0-9]{64}$/);
+
+    // 3. 開通完成後精靈應立即鎖定：不再暴露日曆、不可重複執行
+    const statusAfter = freshApi.webAppDispatch({ action: 'check_setup_status' });
+    assert.equal(statusAfter.ok, true);
+    assert.equal(statusAfter.setup_required, false);
+    assert.equal(statusAfter.calendars, undefined);
+
+    const retrySetup = freshApi.webAppDispatch({
+      action: 'complete_first_run_setup',
+      payload: { selected_calendar_ids: [] },
+    });
+    assert.equal(retrySetup.ok, false);
+    assert.equal(retrySetup.status, 403);
+    assert.equal(retrySetup.error, 'ALREADY_INITIALIZED');
+
+    // 4. 回傳的 owner_key 應可直接通過 bootstrap 進入日曆
+    const boot = freshApi.webAppDispatch({ key: setupRes.owner_key, action: 'bootstrap' });
+    assert.equal(boot.ok, true);
+    assert.equal(boot.role, 'owner');
+    assert.deepEqual(boot.config.selected_calendar_ids, ['cal1@gmail.com']);
+    assert.equal(boot.config.read_future_days, 30);
+  });
 });

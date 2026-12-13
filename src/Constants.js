@@ -73,6 +73,7 @@ const SCRIPT_PROP_KEYS = Object.freeze({
   SPREADSHEET_ID: 'VCG_SPREADSHEET_ID',
   KEY_PEPPER: 'VCG_KEY_PEPPER',
   WEB_APP_URL: 'VCG_WEB_APP_URL',
+  FIRST_RUN_LOCKED: 'VCG_FIRST_RUN_LOCKED',
 });
 
 /** @const {Object<string, string>} CacheService 快取鍵名 */

@@ -35,9 +35,15 @@ Giving an AI agent direct OAuth access to Google Calendar opens your entire cale
 Aeonics/
 ├── .github/
 │   └── FUNDING.yml               # GitHub Sponsors / Ko-fi config
+├── dist-gas/                     # Ready-to-paste 2-file GAS bundle
+│   ├── Aeonics_AllInOne.gs       # Paste into Code.gs
+│   ├── WebUI.html                # Paste into WebUI.html
+│   └── appsscript.json           # Minimal calendar.readonly OAuth manifest
 ├── docs/
 │   └── SPEC.md                   # System architecture and field spec
-├── src/                          # GAS source (push with clasp)
+├── scripts/
+│   └── bundle-gas.js             # Builds dist-gas/ from src/
+├── src/                          # Modular GAS source (for clasp push)
 │   ├── appsscript.json           # Locks OAuth scope to calendar.readonly
 │   ├── Constants.js              # Sheet headers, roles, windows, formula sanitization
 │   ├── CacheHelper.js            # CacheService JSON wrapper (95 KB limit guard)
@@ -50,56 +56,46 @@ Aeonics/
 │   ├── EventEngine.js            # Window guard, dedup, overbooking, tombstone/direct edit
 │   ├── IcsBuilder.js             # RFC 5545 .ics builder (CANCELLED status, folding, escaping)
 │   ├── GatewayApi.js             # Web App entry points (doGet / doPost)
-│   ├── SetupHelper.js            # One-click editor helpers for init, calendar IDs & keys
-│   ├── WebAppController.js       # Server-side RPC bridge for FullCalendar Web UI
-│   └── WebUI.html                # FullCalendar v6 frontend (optimistic UI & Owner console)
+│   ├── SetupHelper.js            # init() + one-click AI prompt & calendar listing helpers
+│   ├── WebAppController.js       # Server-side RPC bridge + first-run web wizard
+│   └── WebUI.html                # FullCalendar v6 frontend (wizard, calendar & Owner console)
 ├── tests/
 │   ├── gasMock.js                # Local Node.js mock for GAS services
 │   ├── phase1.test.js            # Storage, config, audit, and auth tests
 │   ├── phase2.test.js            # Engine, aggregation, ICS, and RBAC API tests
-│   └── phase3.test.js            # Web UI RPC, RBAC, and static security checks
+│   └── phase3.test.js            # Web UI RPC, first-run wizard, and security checks
 ├── LICENSE                       # GNU AGPL-3.0
 ├── .clasp.json.example
 └── .gitignore
 ```
 
-## Setup (4 Steps)
+## Setup (2 Files, 3 Steps)
 
-### Step 1: Initialize the Sheet
-1. Create a blank Google Sheet and copy its ID from the URL (`/d/<SPREADSHEET_ID>/edit`).
-2. Open **Extensions → Apps Script**, copy `.clasp.json.example` to `.clasp.json`, fill in your script ID, and run `clasp push` (or paste all files from `src/` into the editor).
-3. Select `setupStep1_Init` in the editor toolbar and click **Run** (if the script is bound to the Sheet, no argument is needed; for standalone scripts, call `initializeGateway('YOUR_SPREADSHEET_ID')` and `installOnEditTrigger()`).
-   * Creates the 5 sheets (`Virtual_Events`, `Audit_Log`, `Access_Keys`, `System_Config`, `Archived_Events`), generates a 256-bit `VCG_KEY_PEPPER`, and installs the `onEdit` cache invalidation trigger.
+### Step 1: Paste 2 Files & Run `init`
+1. Create a blank Google Sheet and click **Extensions → Apps Script**.
+2. Paste [dist-gas/Aeonics_AllInOne.gs](dist-gas/Aeonics_AllInOne.gs) into `Code.gs`.
+3. Click **+** → **HTML**, name it `WebUI`, and paste [dist-gas/WebUI.html](dist-gas/WebUI.html).
+4. *(Recommended)* In **Project Settings → Show "appsscript.json" manifest file in editor**, replace it with [dist-gas/appsscript.json](dist-gas/appsscript.json) so OAuth is locked to `calendar.readonly`.
+5. Select `init` in the toolbar and click **Run** (this creates all 5 sheets, generates the 256-bit pepper, and installs the `onEdit` trigger).
 
-### Step 2: Pick Your Source Calendars
-* **Easy way**: Run `setupStep2_ListMyCalendars` in the Apps Script editor. It prints every Google Calendar your account can read along with a ready-to-copy JSON array. Paste that array into `System_Config` → `selected_calendar_ids`.
-* **Manual way (Google Calendar settings)**: Open Google Calendar → **Settings and sharing** → **Integrate calendar**. Use **Calendar ID** (e.g., `yourname@gmail.com` or `xxxx@group.calendar.google.com`) inside `selected_calendar_ids`:
-  * **Public URL** (`/embed?...`) → Do not use.
-  * **Public address in iCal format** (`/public/basic.ics`) → Do not use (requires making your calendar public).
-  * **Secret address in iCal format** (`/private-.../basic.ics`) → Only needed when pulling from **other platforms** (Outlook, iCloud, Fastmail) or calendars outside your Google account; paste those HTTPS URLs into `System_Config` → `external_ics_urls`.
+*(If you use `clasp`, copy `.clasp.json.example` to `.clasp.json`, run `clasp push` from `src/`, and run `init` once.)*
 
-### Step 3: Deploy as a Web App
+### Step 2: Deploy as a Web App
 1. Click **Deploy → New deployment → Web app**.
 2. Set **Execute as** to *Me* and **Who has access** to *Anyone*.
 3. Copy the permanent `/exec` URL (`https://script.google.com/macros/s/<DEPLOY_ID>/exec`) from **Manage deployments**.
-   * Do **not** copy the temporary `script.googleusercontent.com/macros/echo?...` URL from the browser address bar after opening it—that redirect link expires quickly.
-4. *(Optional)* Add Script Property `VCG_WEB_APP_URL` with that `/exec` URL so `SetupHelper` always prints the exact subscription link.
+   * Do **not** copy the temporary `script.googleusercontent.com/macros/echo?...` link from your browser bar after opening it.
 
-### Step 4: Mint Keys & Subscribe
+### Step 3: Finish Setup in Browser (One-Click Wizard)
+Open that `/exec` URL in your browser. Because no keys exist yet, the **First-Run Setup Wizard** opens automatically:
+1. Check the Google Calendars you want to aggregate (and optionally paste external HTTPS `.ics` URLs from Outlook/iCloud).
+2. Click **One-Click Setup**. Aeonics creates your `readonly`, `contributor`, and `owner` keys automatically and prints 3 copy-ready cards:
+   * **`.ics` feed URL** for Rainlendar / Apple Calendar / Google Calendar.
+   * **AI Agent prompt** (copy the whole block and paste it straight to Claude, ChatGPT, Gemini, or n8n).
+   * **Owner key** (used to sign in to this Web UI next time).
+3. Click **Open My Calendar** to jump straight into FullCalendar. The wizard locks itself permanently once complete.
 
-Because the Web App is reachable by external tools, keys act as role-based access passes:
-
-| Key (`role`) | Prefix | Who uses it | What it can do |
-| :--- | :--- | :--- | :--- |
-| `readonly` | `vcg_ro_...` | Rainlendar, Apple/Google Calendar | Read-only `.ics` feed |
-| `contributor` | `vcg_ct_...` | AI Agents, automation scripts | Read and add/reschedule virtual events (source calendars stay untouched) |
-| `owner` | `vcg_ow_...` | You (Admin) | Full control: settings, key management, and deletes |
-
-Select `setupStep3_MintInitialKeys` in the Apps Script editor and click **Run**. Check the **Execution log**:
-1. It prints a **ready-to-paste `.ics` URL** (`<exec_url>?format=ics&key=vcg_ro_...`) for Rainlendar or your phone calendar.
-2. It prints your `contributor` and `owner` keys **once** (only hashes are stored in the Sheet; copy them right away).
-
-You can run `setupShowSubscriptionInfo` anytime later to inspect active key prefixes, windows, and the `.ics` URL format.
+*(Prefer to add external `.ics` feeds manually in Google Calendar settings? Use **Calendar ID** for `selected_calendar_ids`, and only use **Secret address in iCal format** for external calendars inside `external_ics_urls`.)*
 
 ## API Quick Examples (For AI Agents & Scripts)
 
