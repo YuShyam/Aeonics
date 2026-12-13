@@ -706,8 +706,11 @@
       </div>
 
       <div id="mintedResultBox" class="field hidden" style="margin-top: 12px;">
-        <label>剛建立的金鑰（僅顯示這一次，請立刻複製保存）</label>
-        <input id="mintedKeyOutput" type="text" readonly>
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+          <label id="mintedResultLabel" for="mintedKeyOutput" style="margin: 0;">剛建立的金鑰（僅顯示這一次，請立刻複製保存）</label>
+          <button id="btnCopyMinted" type="button" class="btn" style="padding: 3px 10px;">一鍵複製</button>
+        </div>
+        <textarea id="mintedKeyOutput" readonly style="min-height: 120px; font-family: monospace; font-size: 12px;"></textarea>
       </div>
     </div>
     <div class="dlg-footer">
@@ -1281,11 +1284,38 @@
           showToast(res.message || '建立金鑰失敗', true);
           return;
         }
-        el('mintedKeyOutput').value = res.ics_subscribe_url || res.key.raw_key;
+        if (res.ai_agent_prompt) {
+          el('mintedResultLabel').textContent = 'AI Agent 一鍵接入指令（整段複製貼給你的 AI 即可，僅顯示這次）';
+          el('mintedKeyOutput').value = res.ai_agent_prompt;
+        } else if (res.ics_subscribe_url) {
+          el('mintedResultLabel').textContent = '日曆軟體 .ics 訂閱網址（整行複製貼進 Rainlendar / 手機日曆，僅顯示這次）';
+          el('mintedKeyOutput').value = res.ics_subscribe_url;
+        } else {
+          el('mintedResultLabel').textContent = '剛建立的 Owner 金鑰（僅顯示這一次，請立刻複製保存）';
+          el('mintedKeyOutput').value = res.key.raw_key;
+        }
         el('mintedResultBox').classList.remove('hidden');
         el('newKeyName').value = '';
         const refreshed = await callServer('owner_get_admin_data', {});
         if (refreshed.ok) renderAdminKeysList(refreshed.keys || []);
+      });
+
+      el('btnCopyMinted').addEventListener('click', async () => {
+        const box = el('mintedKeyOutput');
+        const val = box.value;
+        if (!val) return;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(val);
+          } else {
+            box.select();
+            document.execCommand('copy');
+          }
+          showToast('已複製到剪貼簿', false);
+        } catch (err) {
+          box.select();
+          showToast('請按 Ctrl+C 手動複製上方內容', true);
+        }
       });
 
       /* 關閉 Dialog 按鈕與舊版瀏覽器 light-dismiss 降級（遵循 modern-web-guidance dialog 規範） */

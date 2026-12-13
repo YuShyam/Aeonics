@@ -421,6 +421,9 @@ describe('Phase 2: 防呆寫入引擎、跨平台唯讀聚合、ICS 與 JSON API
       step3.ics_subscribe_url,
       /^https:\/\/script\.google\.com\/macros\/s\/demo-deploy\/exec\?format=ics&key=vcg_ro_[a-f0-9]{64}$/
     );
+    assert.ok(step3.ai_agent_prompt.includes('list_events'));
+    assert.ok(step3.ai_agent_prompt.includes('create_event'));
+    assert.ok(step3.ai_agent_prompt.includes(step3.keys.contributor.raw_key));
     assert.equal(step3.keys.readonly.role, 'readonly');
     assert.equal(step3.keys.contributor.role, 'contributor');
     assert.equal(step3.keys.owner.role, 'owner');

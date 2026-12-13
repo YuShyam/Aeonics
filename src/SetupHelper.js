@@ -53,6 +53,58 @@ function resolveWebAppExecUrl_(overrideUrl) {
 }
 
 /**
+ * 產生可直接複製貼給任何 AI Agent（Claude / ChatGPT / Gemini / OpenClaw / n8n）的完整接入指令。
+ *
+ * @param {string} [webAppUrl] 已部署的 /exec 網址
+ * @param {string} contributorKey contributor 角色金鑰明文
+ * @param {Object} [config] 系統設定物件（選填）
+ * @returns {string} 可一鍵複製的 Markdown 接入說明
+ */
+function buildAiAgentPrompt(webAppUrl, contributorKey, config) {
+  const execUrl = resolveWebAppExecUrl_(webAppUrl);
+  const cfg = config || getSystemConfig(false);
+  const tz = cfg.timezone || DEFAULT_CONFIG.timezone;
+  const mode = cfg.mutation_mode || MUTATION_MODES.APPEND_TOMBSTONE;
+
+  const lines = [
+    '# Aeonics 行事曆代理接入規範（直接貼給 AI Agent）',
+    '',
+    '- **API 端點（POST）**：`' + execUrl + '`',
+    '- **存取金鑰（放 JSON Body `key`，勿放 URL 或 Header）**：`' + contributorKey + '`',
+    '- **預設時區**：`' + tz + '`',
+    '- **傳輸注意**：GAS Web App 會回傳 `302` 轉導，HTTP Client 請開啟自動跟隨（如 `curl -L`）；且 HTTP 狀態碼固定為 `200`，請一律以回傳 JSON 內的 `ok`（boolean）與 `status` 判斷成敗。',
+    '',
+    '## 可用操作（POST JSON Body）',
+    '1. **讀取混合行程**：',
+    '```json',
+    '{"key":"' + contributorKey + '","action":"list_events","payload":{}}',
+    '```',
+    '2. **建立虛擬行程**（時間需在允許窗口內）：',
+    '```json',
+    '{"key":"' + contributorKey + '","action":"create_event","payload":{"title":"會議標題","start_iso":"2026-12-15T14:00:00+08:00","end_iso":"2026-12-15T15:00:00+08:00"}}',
+    '```',
+    '3. **調整／改期虛擬行程**（必須帶既有 `event_id`）：',
+    '```json',
+    '{"key":"' + contributorKey + '","action":"reschedule_event","payload":{"event_id":"vevt_xxx","title":"新標題","start_iso":"2026-12-16T10:00:00+08:00","end_iso":"2026-12-16T11:00:00+08:00"}}',
+    '```',
+  ];
+
+  if (mode === MUTATION_MODES.DIRECT_WRITE) {
+    lines.push('4. **刪除虛擬行程**（目前為 `direct_write` 模式）：');
+    lines.push('```json');
+    lines.push('{"key":"' + contributorKey + '","action":"delete_event","payload":{"event_id":"vevt_xxx"}}');
+    lines.push('```');
+  }
+
+  lines.push('');
+  lines.push('## 安全守則');
+  lines.push('- `event_id` 開頭為 `src_` 或 `ext_` 的行程是唯讀原始日曆，禁止嘗試修改或刪除。');
+  lines.push('- 若收到 `RANGE_REJECTED` 代表超出時間窗口，請直接告知使用者而非反覆重試。');
+
+  return lines.join('\n');
+}
+
+/**
  * 【步驟 1】一鍵初始化試算表分頁、產生 Pepper 並安裝 onEdit 快取清除觸發器。
  * 若此 Apps Script 是從 Google Sheet「擴充功能 -> Apps Script」開啟，可不傳 spreadsheetId。
  *
@@ -137,6 +189,7 @@ function setupStep3_MintInitialKeys(webAppUrl) {
   }
 
   const icsUrl = execUrl + '?format=ics&key=' + roRes.key.raw_key;
+  const aiAgentPrompt = buildAiAgentPrompt(execUrl, ctRes.key.raw_key);
 
   // TODO(security): GAS 編輯器沒有 CLI stdout，此處僅在 Owner 手動執行初始化時透過 Logger.log 顯示唯一一次明文金鑰與 .ics 訂閱網址，絕不寫入 Audit_Log 或試算表。
   Logger.log('=== Aeonics 步驟 3：起始金鑰已建立（明文僅顯示這一次，請立刻複製保存）===');
@@ -144,9 +197,10 @@ function setupStep3_MintInitialKeys(webAppUrl) {
   Logger.log('1) 【給日曆軟體訂閱的 .ics 網址】（直接複製整行貼進 Rainlendar / 手機行事曆）：');
   Logger.log(icsUrl);
   Logger.log('');
-  Logger.log('2) 【給 AI Agent / 自動化腳本用】');
-  Logger.log('   POST 網址：%s', execUrl);
-  Logger.log('   contributor 金鑰：%s', ctRes.key.raw_key);
+  Logger.log('2) 【給 AI Agent 的一鍵接入指令】（把以下虛線內整段複製貼給你的 AI 即可）：');
+  Logger.log('----------------------------------------');
+  Logger.log(aiAgentPrompt);
+  Logger.log('----------------------------------------');
   Logger.log('');
   Logger.log('3) 【Owner 管理員金鑰】（請妥善保存，勿放進網址或公開程式碼）：');
   Logger.log('   owner 金鑰：%s', owRes.key.raw_key);
@@ -154,6 +208,7 @@ function setupStep3_MintInitialKeys(webAppUrl) {
   return {
     web_app_url: execUrl,
     ics_subscribe_url: icsUrl,
+    ai_agent_prompt: aiAgentPrompt,
     keys: {
       readonly: roRes.key,
       contributor: ctRes.key,
@@ -212,6 +267,7 @@ function setupShowSubscriptionInfo() {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     resolveWebAppExecUrl_,
+    buildAiAgentPrompt,
     setupStep1_Init,
     setupStep2_ListMyCalendars,
     setupStep3_MintInitialKeys,

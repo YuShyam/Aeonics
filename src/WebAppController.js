@@ -145,9 +145,13 @@ function webAppDispatch(request) {
           payload.expires_at,
           auth.key_name
         );
-        if (res.ok && res.key && res.key.role === ROLES.READONLY) {
-          res.ics_subscribe_url =
-            resolveWebAppExecUrl_() + '?format=ics&key=' + res.key.raw_key;
+        if (res.ok && res.key) {
+          if (res.key.role === ROLES.READONLY) {
+            res.ics_subscribe_url =
+              resolveWebAppExecUrl_() + '?format=ics&key=' + res.key.raw_key;
+          } else if (res.key.role === ROLES.CONTRIBUTOR) {
+            res.ai_agent_prompt = buildAiAgentPrompt(null, res.key.raw_key);
+          }
         }
         return res;
       }

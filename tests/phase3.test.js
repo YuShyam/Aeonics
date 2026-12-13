@@ -123,6 +123,18 @@ describe('Phase 3: FullCalendar Web UI 與後端 RPC 橋接', () => {
     });
     assert.equal(mintRo.ok, true);
     assert.match(mintRo.ics_subscribe_url, /\?format=ics&key=vcg_ro_[a-f0-9]{64}$/);
+
+    // Owner 透過 Web UI 建立 contributor 金鑰時應自動附上 AI Agent 一鍵接入指令
+    const mintCt = api.webAppDispatch({
+      key: ownerKey,
+      action: 'create_key',
+      payload: { key_name: 'Claude_MCP', role: 'contributor' },
+    });
+    assert.equal(mintCt.ok, true);
+    assert.ok(mintCt.ai_agent_prompt.includes('list_events'));
+    assert.ok(mintCt.ai_agent_prompt.includes('create_event'));
+    assert.ok(mintCt.ai_agent_prompt.includes('reschedule_event'));
+    assert.ok(mintCt.ai_agent_prompt.includes(mintCt.key.raw_key));
   });
 
   it('WebUI.html 資安與現代 Web 規範靜態檢核：零 XSS 危險屬性、零本地金鑰儲存、含 SRI 與 color-scheme', () => {
