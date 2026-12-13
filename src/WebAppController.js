@@ -229,11 +229,15 @@ function webAppDispatch(request) {
       case 'owner_get_admin_data': {
         const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'WEB');
         if (!auth.ok) return auth;
+        const cfg = getSystemConfig(true);
+        const execUrl = resolveWebAppExecUrl_();
         return buildApiEnvelope(true, 200, {
-          config: getSystemConfig(true),
+          config: cfg,
           calendars: listAvailableGoogleCalendars_(),
           keys: listSafeKeys_(),
-          web_app_url: resolveWebAppExecUrl_(),
+          web_app_url: execUrl,
+          ics_url_template: execUrl + '?format=ics&key=<貼上你的_readonly_金鑰>',
+          ai_agent_prompt_template: buildAiAgentPrompt(execUrl, '<貼上你的_contributor_金鑰>', cfg),
         });
       }
 

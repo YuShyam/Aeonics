@@ -81,7 +81,7 @@ function buildAiAgentPrompt(webAppUrl, contributorKey, config) {
   const execUrl = resolveWebAppExecUrl_(webAppUrl);
   const cfg = config || getSystemConfig(false);
   const tz = cfg.timezone || DEFAULT_CONFIG.timezone;
-  const mode = cfg.mutation_mode || MUTATION_MODES.APPEND_TOMBSTONE;
+  const mode = cfg.mutation_mode || MUTATION_MODES.DIRECT_WRITE;
 
   const lines = [
     '# Aeonics 行事曆代理接入規範（直接貼給 AI Agent）',
@@ -90,6 +90,19 @@ function buildAiAgentPrompt(webAppUrl, contributorKey, config) {
     '- **存取金鑰（放 JSON Body `key`，勿放 URL 或 Header）**：`' + contributorKey + '`',
     '- **預設時區**：`' + tz + '`',
     '- **傳輸注意**：GAS Web App 會回傳 `302` 轉導，HTTP Client 請開啟自動跟隨（如 `curl -L`）；且 HTTP 狀態碼固定為 `200`，請一律以回傳 JSON 內的 `ok`（boolean）與 `status` 判斷成敗。',
+  ];
+
+  if (cfg.allow_post_query_key === true) {
+    lines.push(
+      '- **URL Query 替代傳參（已開啟）**：若你的安全保存區無法改寫 JSON Body，可改將 POST 送往 `' +
+        execUrl +
+        '?key=' +
+        contributorKey +
+        '`（JSON Body 可省略 `key`）；請注意 `owner` 管理員金鑰仍嚴禁放進網址。'
+    );
+  }
+
+  lines.push(
     '',
     '## 可用操作（POST JSON Body）',
     '1. **讀取混合行程**：',
@@ -103,8 +116,8 @@ function buildAiAgentPrompt(webAppUrl, contributorKey, config) {
     '3. **調整／改期虛擬行程**（必須帶既有 `event_id`）：',
     '```json',
     '{"key":"' + contributorKey + '","action":"reschedule_event","payload":{"event_id":"vevt_xxx","title":"新標題","start_iso":"2026-12-16T10:00:00+08:00","end_iso":"2026-12-16T11:00:00+08:00"}}',
-    '```',
-  ];
+    '```'
+  );
 
   if (mode === MUTATION_MODES.DIRECT_WRITE) {
     lines.push('4. **刪除虛擬行程**（目前為 `direct_write` 模式）：');
@@ -301,6 +314,27 @@ function setupShowSubscriptionInfo() {
   };
 }
 
+/**
+ * 在 Apps Script 編輯器執行記錄印出 .ics 訂閱網址範本與 AI Agent Prompt 範本（供複製貼用）。
+ *
+ * @returns {{ics_url_template: string, ai_agent_prompt_template: string}} 範本物件
+ */
+function showAiPromptTemplate() {
+  const execUrl = resolveWebAppExecUrl_();
+  const cfg = getSystemConfig(true);
+  const icsTemplate = execUrl + '?format=ics&key=<你的_readonly_金鑰>';
+  const promptTemplate = buildAiAgentPrompt(execUrl, '<貼上你的_contributor_金鑰>', cfg);
+
+  Logger.log('=== Aeonics .ics 訂閱網址範本 ===');
+  Logger.log('%s', icsTemplate);
+  Logger.log('=== Aeonics AI Agent Prompt 範本 ===\n%s', promptTemplate);
+
+  return {
+    ics_url_template: icsTemplate,
+    ai_agent_prompt_template: promptTemplate,
+  };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     resolveWebAppExecUrl_,
@@ -311,5 +345,6 @@ if (typeof module !== 'undefined' && module.exports) {
     setupStep2_ListMyCalendars,
     setupStep3_MintInitialKeys,
     setupShowSubscriptionInfo,
+    showAiPromptTemplate,
   };
 }

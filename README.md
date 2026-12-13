@@ -15,8 +15,8 @@ Giving an AI agent direct OAuth access to Google Calendar opens your entire cale
 * **Source calendars stay read-only.** `appsscript.json` requests `calendar.readonly`. Even if someone shares a calendar with full edit rights, Google blocks any write back to your original Google calendars. You can also aggregate external HTTPS `.ics` feeds from Outlook, iCloud, or Fastmail (with SSRF checks).
 * **Four independent time windows.** You decide separately how far back or ahead callers can read and write: `read_past_days`, `read_future_days`, `write_past_days`, and `write_future_days`. Each accepts `0` (for past), `7`, `14`, `30`, `60`, `90`, `365`, or `"all"` (`-1`, capped at 1095 days to avoid GAS timeouts).
 * **Switchable edit mode.**
-  * `append_tombstone` (default): Edits never overwrite history. Rescheduling marks the old event `[已取消]` (`STATUS:CANCELLED` in `.ics`, `#9E9E9E` in Web UI) and appends a new row linked via `parent_event_id`. Only `owner` keys can delete.
-  * `direct_write`: Contributors can update or delete virtual events directly when you prefer a clean calendar without cancelled entries.
+  * `direct_write` (default): Contributors can update or delete virtual events directly inside the `Virtual_Events` sandbox (`V`), keeping your view clean without cancelled cards while all snapshots stay recorded in `Audit_Log`.
+  * `append_tombstone` (optional): Marks rescheduled entries `[已取消]` (`STATUS:CANCELLED` in `.ics`, `#9E9E9E` in Web UI) and appends a new row linked via `parent_event_id`; restricts deletes to `owner` keys.
 * **Key security without slow hashes.** Keys are 256-bit random strings stored as HMAC-SHA-512 hashes with a Script Properties pepper, verified in constant time, rate-limited on repeated failures, and invalidated immediately on Sheet edits.
 
 ## Who Uses What
@@ -124,7 +124,7 @@ Open that `/exec` URL in your browser. Because no keys exist yet, the **First-Ru
    * **`.ics` feed URL** for Rainlendar / Apple Calendar / Google Calendar.
    * **AI Agent prompt** (copy the whole block and paste it straight to Claude, ChatGPT, Gemini, or n8n).
    * **Owner key** (used to sign in to this Web UI next time).
-3. Click **Open My Calendar** to jump straight into FullCalendar. The wizard locks itself permanently once complete.
+3. Click **Open My Calendar** to jump straight into FullCalendar. The wizard locks itself permanently once complete. Inside the Owner Console, you can mint keys with optional expiration presets/dates and copy `.ics` URL or AI Agent prompt templates anytime (or run `showAiPromptTemplate` in Apps Script).
 
 *(Prefer to add external `.ics` feeds manually in Google Calendar settings? Use **Calendar ID** for `selected_calendar_ids`, and only use **Secret address in iCal format** for external calendars inside `external_ics_urls`.)*
 

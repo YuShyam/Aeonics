@@ -125,6 +125,7 @@ describe('Phase 2: 防呆寫入引擎、跨平台唯讀聚合、ICS 與 JSON API
   });
 
   it('情境 C（原子改期）：舊事件應變 [已取消]+灰色+關通知，新事件指向 parent_event_id', () => {
+    api.updateSystemConfig({ mutation_mode: 'append_tombstone' }, 'Owner_Main');
     const orig = api.createVirtualEvent(
       {
         title: '專案檢討',
@@ -249,6 +250,7 @@ describe('Phase 2: 防呆寫入引擎、跨平台唯讀聚合、ICS 與 JSON API
   });
 
   it('doGet ?format=ics 應輸出標準 RFC 5545 .ics 並正確標記 STATUS:CANCELLED', () => {
+    api.updateSystemConfig({ mutation_mode: 'append_tombstone' }, 'Owner_Main');
     const orig = api.createVirtualEvent(
       {
         title: '測試行程, 含逗號',
@@ -313,7 +315,8 @@ describe('Phase 2: 防呆寫入引擎、跨平台唯讀聚合、ICS 與 JSON API
     assert.equal(ctCreate.ok, true);
     const createdId = ctCreate.event.event_id;
 
-    // contributor 嘗試刪除 -> 403
+    // append_tombstone 下 contributor 嘗試刪除 -> 403
+    api.updateSystemConfig({ mutation_mode: 'append_tombstone' }, 'Owner_Main');
     const ctDel = postJson({
       key: contribKey,
       action: 'delete_event',

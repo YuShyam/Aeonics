@@ -518,4 +518,36 @@ describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日�
     assert.equal(ownerBlocked.status, 403);
     assert.equal(ownerBlocked.error, 'OWNER_KEY_IN_QUERY_FORBIDDEN');
   });
+
+  it('預設 mutation_mode 應為 direct_write、create_key 支援 expires_at、且管理員端點與 showAiPromptTemplate 應回傳範本', () => {
+    const cfg = api.getSystemConfig(true);
+    assert.equal(cfg.mutation_mode, 'direct_write');
+
+    const ownerRes = api.createAccessKey('Owner_Admin', api.ROLES.OWNER, '');
+    const futureExp = new Date(Date.now() + 7 * 86400000).toISOString();
+
+    const mintedWithExp = api.webAppDispatch({
+      key: ownerRes.key.raw_key,
+      action: 'create_key',
+      payload: { key_name: 'Temp_Bot', role: 'contributor', expires_at: futureExp },
+    });
+    assert.equal(mintedWithExp.ok, true);
+    assert.ok(mintedWithExp.ai_agent_prompt.includes('Content-Length'));
+
+    const adminData = api.webAppDispatch({
+      key: ownerRes.key.raw_key,
+      action: 'owner_get_admin_data',
+      payload: {},
+    });
+    assert.equal(adminData.ok, true);
+    assert.ok(adminData.ics_url_template.includes('?format=ics&key='));
+    assert.ok(adminData.ai_agent_prompt_template.includes('Content-Length'));
+    const tempKeyRow = adminData.keys.find((k) => k.key_name === 'Temp_Bot');
+    assert.ok(tempKeyRow);
+    assert.equal(tempKeyRow.expires_at, futureExp);
+
+    const tpl = api.showAiPromptTemplate();
+    assert.ok(tpl.ics_url_template.includes('?format=ics&key='));
+    assert.ok(tpl.ai_agent_prompt_template.includes('Content-Length'));
+  });
 });

@@ -74,6 +74,7 @@ describe('Phase 3: FullCalendar Web UI 與後端 RPC 橋接', () => {
   });
 
   it('webAppDispatch 應完整執行 Web UI 建立、拖曳改期、刪除與建立 readonly .ics 訂閱網址', () => {
+    api.updateSystemConfig({ mutation_mode: 'append_tombstone' }, 'Owner_UI');
     const created = api.webAppDispatch({
       key: contribKey,
       action: 'create_event',

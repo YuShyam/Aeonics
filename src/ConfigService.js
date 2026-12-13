@@ -288,9 +288,9 @@ function parseConfigValue_(key, rawValue) {
 
   if (key === 'mutation_mode') {
     const mode = String(rawValue || '').trim().toLowerCase();
-    return mode === MUTATION_MODES.DIRECT_WRITE
-      ? MUTATION_MODES.DIRECT_WRITE
-      : MUTATION_MODES.APPEND_TOMBSTONE;
+    return mode === MUTATION_MODES.APPEND_TOMBSTONE
+      ? MUTATION_MODES.APPEND_TOMBSTONE
+      : MUTATION_MODES.DIRECT_WRITE;
   }
 
   if (key === 'allow_post_query_key') {

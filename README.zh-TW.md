@@ -15,8 +15,8 @@ Aeonics 是架在原生行事曆與 AI Agent、外部工具之間的安全沙盒
 * **原始日曆絕對唯讀**：`appsscript.json` 直接鎖定 `calendar.readonly`。就算某本日曆共用給你完整修改權限，Google 伺服器也會在平台層擋掉所有寫入。你也可以把 Outlook、iCloud、Fastmail 的私有 HTTPS `.ics` 訂閱網址加進來一起聚合（後端已內建 SSRF 防護）。
 * **四象限獨立時間窗口**：讀取與寫入的過去／未來天數各自獨立，分別為 `read_past_days`、`read_future_days`、`write_past_days`、`write_future_days`。每個欄位都支援 `0`（僅過去欄位可用）、`7`、`14`、`30`、`60`、`90`、`365` 或 `"all"`（`-1`，底層設 1095 天保護上限避免 GAS 執行逾時）。
 * **可切換的虛擬行程修改模式**：
-  * `append_tombstone`（預設）：不允許原地覆蓋或抹除紀錄。調整行程時，後端會把舊筆標成 `[已取消]`（`.ics` 標為 `STATUS:CANCELLED`，Web UI 顯示 `#9E9E9E` 灰色），再新增一筆帶 `parent_event_id` 的紀錄。只有 `owner` 金鑰能刪除。
-  * `direct_write`：如果你不希望畫面上留著一堆取消卡片，切換後即可讓 `contributor` 直接原地改寫或刪除虛擬行程。
+  * `direct_write`（預設）：因為所有寫入都在沙盒 `V` 進行、不碰原始日曆，預設讓 `contributor` 直接原地改寫或刪除虛擬行程，畫面乾淨不留一堆取消卡片（每次變更仍完整留存於 `Audit_Log`）。
+  * `append_tombstone`（選配）：若團隊想在日曆上保留每次改期軌跡，可切換此模式把舊筆標成 `[已取消]`（`.ics` 標 `STATUS:CANCELLED`、Web UI 顯灰），且限定只有 `owner` 能刪除。
 * **金鑰安全與即時撤銷**：金鑰為 256-bit 隨機字串，試算表內只存結合 Script Properties `pepper` 的 HMAC-SHA-512 雜湊，驗證採固定時間比對、支援失敗次數鎖定（429），在 Sheet 修改 `Access_Keys` 會立即清掉快取。
 
 ## 誰用什麼介面？
@@ -124,7 +124,7 @@ Aeonics/
    * **`.ics` 訂閱網址**：貼進 Rainlendar 或手機日曆。
    * **AI Agent 接入指令**：整段複製直接貼給 Claude、ChatGPT、Gemini 或 n8n 即可開始對接。
    * **Owner 登入金鑰**：之後打開這頁登入管理用。
-3. 按下「直接進入我的 Aeonics 日曆」即可開始使用（開通精靈完成後會自動永久鎖定，不會再暴露給外人）。
+3. 按下「直接進入我的 Aeonics 日曆」即可開始使用（開通精靈完成後會自動永久鎖定，不會再暴露給外人）。之後在 Owner 設定面板也可設定金鑰有效期限，並隨時複製 `.ics` 訂閱網址或 AI Agent 指令範本（也可在 GAS 編輯器執行 `showAiPromptTemplate` 印出）。
 
 *(如果只是想手動在試算表 `System_Config` 填外部日曆，Google 日曆請用「日曆 ID」，Outlook / iCloud 等跨平台才用「非公開網址 ics」。)*
 

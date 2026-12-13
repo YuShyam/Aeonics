@@ -661,8 +661,8 @@
               <div class="field" style="margin-bottom: 0;">
                 <label for="wizardMutationMode">虛擬行程修改模式</label>
                 <select id="wizardMutationMode">
-                  <option value="append_tombstone" selected>留痕防誤刪（舊筆標 [已取消]）</option>
-                  <option value="direct_write">直接改刪（畫面清爽）</option>
+                  <option value="direct_write" selected>直接改刪（預設，虛擬沙盒乾淨無殘留）</option>
+                  <option value="append_tombstone">留痕防誤刪（舊筆標 [已取消]）</option>
                 </select>
               </div>
               <div class="field" style="margin-bottom: 0;">
@@ -952,8 +952,8 @@
       <div class="field">
         <label for="cfgMutationMode">虛擬行程修改策略</label>
         <select id="cfgMutationMode">
+          <option value="direct_write">direct_write（預設，協作者可直接改寫與刪除）</option>
           <option value="append_tombstone">append_tombstone（舊筆標 [已取消] 留痕，僅 Owner 可刪）</option>
-          <option value="direct_write">direct_write（協作者可直接改寫與刪除）</option>
         </select>
       </div>
 
@@ -997,6 +997,23 @@
           </select>
         </div>
       </div>
+      <div class="grid-2" style="align-items: end; margin-top: 10px;">
+        <div class="field" style="margin-bottom: 0;">
+          <label for="newKeyExpiryPreset">金鑰有效期限</label>
+          <select id="newKeyExpiryPreset">
+            <option value="" selected>永久有效</option>
+            <option value="7">7 天後過期</option>
+            <option value="30">30 天後過期</option>
+            <option value="90">90 天後過期</option>
+            <option value="365">365 天後過期</option>
+            <option value="custom">自訂日期...</option>
+          </select>
+        </div>
+        <div class="field" style="margin-bottom: 0;">
+          <label for="newKeyExpiryDate">自訂到期日（選「自訂日期」時生效）</label>
+          <input id="newKeyExpiryDate" type="date" class="hidden">
+        </div>
+      </div>
       <div style="display: flex; justify-content: flex-end; margin-top: 10px;">
         <button id="btnMintKey" type="button" class="btn">建立新金鑰</button>
       </div>
@@ -1007,6 +1024,27 @@
           <button id="btnCopyMinted" type="button" class="btn" style="padding: 3px 10px;">一鍵複製</button>
         </div>
         <textarea id="mintedKeyOutput" readonly style="min-height: 120px; font-family: monospace; font-size: 12px;"></textarea>
+      </div>
+
+      <hr style="border: 0; border-top: 1px solid var(--border); margin: 16px 0;">
+
+      <div class="field">
+        <label for="quickFillKeyInput">快速複製：共用 .ics 訂閱網址與 AI Agent 指令（選填手邊金鑰即時替換）</label>
+        <input id="quickFillKeyInput" type="text" placeholder="選填：貼入 readonly 或 contributor 金鑰即時帶入下方範本（僅留在本機分頁記憶體）" style="font-family: monospace; font-size: 12px;">
+      </div>
+      <div class="field">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;">
+          <label for="adminIcsTemplateOutput" style="margin: 0;">共用 .ics 訂閱網址範本（給 Rainlendar / 手機日曆）</label>
+          <button id="btnCopyIcsTemplate" type="button" class="btn" style="padding: 3px 10px;">複製 .ics 網址</button>
+        </div>
+        <input id="adminIcsTemplateOutput" type="text" readonly style="font-family: monospace; font-size: 12px;">
+      </div>
+      <div class="field" style="margin-bottom: 0;">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;">
+          <label for="adminPromptTemplateOutput" style="margin: 0;">AI Agent 接入指令範本（已同步目前系統設定）</label>
+          <button id="btnCopyPromptTemplate" type="button" class="btn" style="padding: 3px 10px;">複製 AI 指令</button>
+        </div>
+        <textarea id="adminPromptTemplateOutput" readonly style="min-height: 140px; font-family: monospace; font-size: 12px;"></textarea>
       </div>
     </div>
     <div class="dlg-footer">
@@ -1024,15 +1062,46 @@
       // 因此金鑰僅存放於此閉包記憶體變數，絕不寫入 URL 或瀏覽器持久化／工作階段儲存區，登出或重整分頁即清除。
       let activeKey = null;
       let currentRole = 'readonly';
+      let adminIcsTemplateRaw = '';
+      let adminPromptTemplateRaw = '';
       let currentMeta = {
         read_past_days: 0,
         read_future_days: 14,
         write_past_days: 0,
         write_future_days: 14,
-        mutation_mode: 'append_tombstone',
+        mutation_mode: 'direct_write',
         mirror_calendar_id: '',
         timezone: 'Asia/Taipei',
       };
+
+      async function withButtonBusy(btn, busyLabel, taskFn) {
+        if (!btn || btn.disabled) return;
+        const originalText = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = busyLabel;
+        try {
+          return await taskFn();
+        } finally {
+          btn.textContent = originalText;
+          btn.disabled = false;
+        }
+      }
+
+      function updateAdminQuickTemplates() {
+        const keyVal = el('quickFillKeyInput') ? el('quickFillKeyInput').value.trim() : '';
+        let icsOut = adminIcsTemplateRaw || '';
+        let promptOut = adminPromptTemplateRaw || '';
+        if (keyVal) {
+          if (keyVal.indexOf('vcg_ct_') !== 0 && keyVal.indexOf('vcg_ow_') !== 0) {
+            icsOut = icsOut.replace('<貼上你的_readonly_金鑰>', keyVal);
+          }
+          if (keyVal.indexOf('vcg_ro_') !== 0 && keyVal.indexOf('vcg_ow_') !== 0) {
+            promptOut = promptOut.split('<貼上你的_contributor_金鑰>').join(keyVal);
+          }
+        }
+        if (el('adminIcsTemplateOutput')) el('adminIcsTemplateOutput').value = icsOut;
+        if (el('adminPromptTemplateOutput')) el('adminPromptTemplateOutput').value = promptOut;
+      }
       let rawEventsCache = [];
       let calendarInstance = null;
       let editingEventId = null;
@@ -1462,9 +1531,12 @@
         el('cfgReadFuture').value = String(cfg.read_future_days);
         el('cfgWritePast').value = String(cfg.write_past_days);
         el('cfgWriteFuture').value = String(cfg.write_future_days);
-        el('cfgMutationMode').value = cfg.mutation_mode || 'append_tombstone';
+        el('cfgMutationMode').value = cfg.mutation_mode || 'direct_write';
         renderMirrorCalendarSelect(el('cfgMirrorCal'), cals, cfg.mirror_calendar_id || '');
         el('cfgAllowPostQueryKey').value = cfg.allow_post_query_key ? 'true' : 'false';
+        adminIcsTemplateRaw = res.ics_url_template || '';
+        adminPromptTemplateRaw = res.ai_agent_prompt_template || '';
+        updateAdminQuickTemplates();
 
         renderAdminKeysList(res.keys || []);
       }
@@ -1478,7 +1550,17 @@
           row.className = 'key-row';
 
           const info = document.createElement('div');
-          info.textContent = k.key_name + ' [' + k.role + '] · ' + k.key_prefix + '... · ' + (k.is_active ? '啟用' : '已停用');
+          const expLabel = k.expires_at ? '到期 ' + String(k.expires_at).slice(0, 10) : '永久';
+          info.textContent =
+            k.key_name +
+            ' [' +
+            k.role +
+            '] · ' +
+            k.key_prefix +
+            '... · ' +
+            expLabel +
+            ' · ' +
+            (k.is_active ? '啟用' : '已停用');
           row.appendChild(info);
 
           if (k.is_active) {
@@ -1487,16 +1569,18 @@
             revBtn.className = 'btn btn-danger';
             revBtn.style.padding = '3px 9px';
             revBtn.textContent = '停用';
-            revBtn.addEventListener('click', async () => {
-              const r = await callServer('revoke_key', { target: k.key_prefix });
-              if (!r.ok) {
-                showToast(r.message || '停用失敗', true);
-                return;
-              }
-              showToast('已停用金鑰 ' + k.key_name, false);
-              const refreshed = await callServer('owner_get_admin_data', {});
-              if (refreshed.ok) renderAdminKeysList(refreshed.keys || []);
-            });
+            revBtn.addEventListener('click', () =>
+              withButtonBusy(revBtn, '停用中...', async () => {
+                const r = await callServer('revoke_key', { target: k.key_prefix });
+                if (!r.ok) {
+                  showToast(r.message || '停用失敗', true);
+                  return;
+                }
+                showToast('已停用金鑰 ' + k.key_name, false);
+                const refreshed = await callServer('owner_get_admin_data', {});
+                if (refreshed.ok) renderAdminKeysList(refreshed.keys || []);
+              })
+            );
             row.appendChild(revBtn);
           }
           container.appendChild(row);
@@ -1704,73 +1788,118 @@
         await reloadEvents(true);
       });
 
-      el('btnSaveAdminConfig').addEventListener('click', async () => {
-        const selectedIds = [];
-        document.querySelectorAll('.admin-cal-chk:checked').forEach((chk) => {
-          selectedIds.push(chk.value);
-        });
-        const extLines = el('adminExtIcsInput').value
-          .split(/\r?\n/)
-          .map((s) => s.trim())
-          .filter(Boolean);
+      el('btnSaveAdminConfig').addEventListener('click', () =>
+        withButtonBusy(el('btnSaveAdminConfig'), '儲存中...', async () => {
+          const selectedIds = [];
+          document.querySelectorAll('.admin-cal-chk:checked').forEach((chk) => {
+            selectedIds.push(chk.value);
+          });
+          const extLines = el('adminExtIcsInput').value
+            .split(/\r?\n/)
+            .map((s) => s.trim())
+            .filter(Boolean);
 
-        const patch = {
-          selected_calendar_ids: selectedIds,
-          external_ics_urls: extLines,
-          mirror_calendar_id: el('cfgMirrorCal').value,
-          allow_post_query_key: el('cfgAllowPostQueryKey').value === 'true',
-          read_past_days: Number(el('cfgReadPast').value),
-          read_future_days: Number(el('cfgReadFuture').value),
-          write_past_days: Number(el('cfgWritePast').value),
-          write_future_days: Number(el('cfgWriteFuture').value),
-          mutation_mode: el('cfgMutationMode').value,
-        };
+          const patch = {
+            selected_calendar_ids: selectedIds,
+            external_ics_urls: extLines,
+            mirror_calendar_id: el('cfgMirrorCal').value,
+            allow_post_query_key: el('cfgAllowPostQueryKey').value === 'true',
+            read_past_days: Number(el('cfgReadPast').value),
+            read_future_days: Number(el('cfgReadFuture').value),
+            write_past_days: Number(el('cfgWritePast').value),
+            write_future_days: Number(el('cfgWriteFuture').value),
+            mutation_mode: el('cfgMutationMode').value,
+          };
 
-        const res = await callServer('update_config', patch);
-        if (!res.ok) {
-          showToast(res.message || '更新設定失敗', true);
-          return;
-        }
-        const warnBanner = el('adminWarnBanner');
-        if (Array.isArray(res.warnings) && res.warnings.length > 0) {
-          warnBanner.textContent = res.warnings.join(' ');
-          warnBanner.classList.remove('hidden');
-        } else {
-          warnBanner.classList.add('hidden');
-        }
-        showToast('已儲存系統設定', false);
-        await reloadEvents(true);
+          const res = await callServer('update_config', patch);
+          if (!res.ok) {
+            showToast(res.message || '更新設定失敗', true);
+            return;
+          }
+          const warnBanner = el('adminWarnBanner');
+          if (Array.isArray(res.warnings) && res.warnings.length > 0) {
+            warnBanner.textContent = res.warnings.join(' ');
+            warnBanner.classList.remove('hidden');
+          } else {
+            warnBanner.classList.add('hidden');
+          }
+          const refreshedAdmin = await callServer('owner_get_admin_data', {});
+          if (refreshedAdmin.ok) {
+            adminIcsTemplateRaw = refreshedAdmin.ics_url_template || '';
+            adminPromptTemplateRaw = refreshedAdmin.ai_agent_prompt_template || '';
+            updateAdminQuickTemplates();
+          }
+          showToast('已儲存系統設定', false);
+          await reloadEvents(true);
+        })
+      );
+
+      el('newKeyExpiryPreset').addEventListener('change', () => {
+        const isCustom = el('newKeyExpiryPreset').value === 'custom';
+        el('newKeyExpiryDate').classList.toggle('hidden', !isCustom);
       });
 
-      el('btnMintKey').addEventListener('click', async () => {
-        const name = el('newKeyName').value.trim();
-        const role = el('newKeyRole').value;
-        if (!name) {
-          showToast('請輸入金鑰名稱', true);
-          return;
-        }
-        const res = await callServer('create_key', { key_name: name, role: role });
-        if (!res.ok) {
-          showToast(res.message || '建立金鑰失敗', true);
-          return;
-        }
-        if (res.ai_agent_prompt) {
-          el('mintedResultLabel').textContent = 'AI Agent 一鍵接入指令（整段複製貼給你的 AI 即可，僅顯示這次）';
-          el('mintedKeyOutput').value = res.ai_agent_prompt;
-        } else if (res.ics_subscribe_url) {
-          el('mintedResultLabel').textContent = '日曆軟體 .ics 訂閱網址（整行複製貼進 Rainlendar / 手機日曆，僅顯示這次）';
-          el('mintedKeyOutput').value = res.ics_subscribe_url;
-        } else {
-          el('mintedResultLabel').textContent = '剛建立的 Owner 金鑰（僅顯示這一次，請立刻複製保存）';
-          el('mintedKeyOutput').value = res.key.raw_key;
-        }
-        el('mintedResultBox').classList.remove('hidden');
-        el('newKeyName').value = '';
-        const refreshed = await callServer('owner_get_admin_data', {});
-        if (refreshed.ok) renderAdminKeysList(refreshed.keys || []);
-      });
+      el('btnMintKey').addEventListener('click', () =>
+        withButtonBusy(el('btnMintKey'), '建立中...', async () => {
+          const name = el('newKeyName').value.trim();
+          const role = el('newKeyRole').value;
+          if (!name) {
+            showToast('請輸入金鑰名稱', true);
+            return;
+          }
+          let expiresAt = '';
+          const preset = el('newKeyExpiryPreset').value;
+          if (preset === 'custom') {
+            const dateStr = el('newKeyExpiryDate').value;
+            if (!dateStr) {
+              showToast('請選擇自訂到期日期', true);
+              return;
+            }
+            expiresAt = new Date(dateStr + 'T23:59:59').toISOString();
+          } else if (preset) {
+            const days = Number(preset);
+            if (Number.isFinite(days) && days > 0) {
+              expiresAt = new Date(Date.now() + days * 86400000).toISOString();
+            }
+          }
+
+          const res = await callServer('create_key', {
+            key_name: name,
+            role: role,
+            expires_at: expiresAt,
+          });
+          if (!res.ok) {
+            showToast(res.message || '建立金鑰失敗', true);
+            return;
+          }
+          if (res.ai_agent_prompt) {
+            el('mintedResultLabel').textContent = 'AI Agent 一鍵接入指令（整段複製貼給你的 AI 即可，僅顯示這次）';
+            el('mintedKeyOutput').value = res.ai_agent_prompt;
+            el('quickFillKeyInput').value = res.key && res.key.raw_key ? res.key.raw_key : '';
+            updateAdminQuickTemplates();
+          } else if (res.ics_subscribe_url) {
+            el('mintedResultLabel').textContent = '日曆軟體 .ics 訂閱網址（整行複製貼進 Rainlendar / 手機日曆，僅顯示這次）';
+            el('mintedKeyOutput').value = res.ics_subscribe_url;
+            el('quickFillKeyInput').value = res.key && res.key.raw_key ? res.key.raw_key : '';
+            updateAdminQuickTemplates();
+          } else {
+            el('mintedResultLabel').textContent = '剛建立的 Owner 金鑰（僅顯示這一次，請立刻複製保存）';
+            el('mintedKeyOutput').value = res.key.raw_key;
+          }
+          el('mintedResultBox').classList.remove('hidden');
+          el('newKeyName').value = '';
+          el('newKeyExpiryPreset').value = '';
+          el('newKeyExpiryDate').value = '';
+          el('newKeyExpiryDate').classList.add('hidden');
+          const refreshed = await callServer('owner_get_admin_data', {});
+          if (refreshed.ok) renderAdminKeysList(refreshed.keys || []);
+        })
+      );
 
       el('btnCopyMinted').addEventListener('click', () => copyFieldText('mintedKeyOutput'));
+      el('quickFillKeyInput').addEventListener('input', updateAdminQuickTemplates);
+      el('btnCopyIcsTemplate').addEventListener('click', () => copyFieldText('adminIcsTemplateOutput'));
+      el('btnCopyPromptTemplate').addEventListener('click', () => copyFieldText('adminPromptTemplateOutput'));
 
       /* 關閉 Dialog 按鈕與舊版瀏覽器 light-dismiss 降級（遵循 modern-web-guidance dialog 規範） */
       document.querySelectorAll('[data-close-dialog]').forEach((btn) => {

@@ -58,8 +58,8 @@ flowchart LR
    * `appsscript.json` 鎖定 `https://www.googleapis.com/auth/calendar.readonly`。即使有人把共用日曆開成完整編輯權，Google 平台層仍會擋掉所有回寫。
    * 外部平台（Outlook / iCloud / Fastmail）透過 HTTPS `.ics` 訂閱只讀進來，並做 SSRF 檢查（禁止 HTTP 與本機／內網 IP）。
 2. **可切換的虛擬行程修改策略（`mutation_mode`）**：
-   * **`append_tombstone`（預設）**：不原地覆蓋。調整行程時在同一個 `ScriptLock` 內把舊筆標成 `superseded`（標題加 `[已取消] `、顏色 `#9E9E9E`、關閉通知），並建一筆帶 `parent_event_id` 的新紀錄。只有 `owner` 可刪除。
-   * **`direct_write`**：允許 `contributor` 直接原地改寫或刪除虛擬行程，不留下取消卡片，但前後快照仍寫進 `Audit_Log`。
+   * **`direct_write`（預設）**：因為寫入皆隔離於虛擬沙盒 `V`，預設允許 `contributor` 直接原地改寫或刪除虛擬行程，維持日曆畫面簡潔；變更前後快照仍同步寫進 `Audit_Log`。
+   * **`append_tombstone`（選配）**：改期時在同一個 `ScriptLock` 內把舊筆標成 `superseded`（標題加 `[已取消] `、顏色 `#9E9E9E`、關閉通知），並建一筆帶 `parent_event_id` 的新紀錄。此模式下僅 `owner` 可刪除。
 3. **四象限獨立時間窗口**：
    * `read_past_days`（預設 `0`）、`read_future_days`（預設 `14`）、`write_past_days`（預設 `0`）、`write_future_days`（預設 `14`）。
    * 各欄位都支援 `0`（僅過去欄位）、`7`、`14`、`30`、`60`、`90`、`365` 或 `-1`（代表 `"all"`，技術保護上限 1095 天）。
