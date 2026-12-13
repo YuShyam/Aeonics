@@ -674,7 +674,7 @@
             </div>
             <div class="grid-2">
               <div class="field" style="margin-bottom: 0;">
-                <label for="wizardMutationMode">虛擬行程修改模式</label>
+                <label for="wizardMutationMode">行程修改方式</label>
                 <select id="wizardMutationMode">
                   <option value="direct_write" selected>直接修改與刪除（預設）</option>
                   <option value="append_tombstone">修改時保留舊紀錄</option>
@@ -782,17 +782,17 @@
 
     <div class="main-body">
       <aside id="sidebar" class="sidebar collapsed-mobile">
-        <button id="btnOpenCreate" type="button" class="btn btn-primary fab-create hidden">+ 建立虛擬行程</button>
+        <button id="btnOpenCreate" type="button" class="btn btn-primary fab-create hidden">+ 新增行程</button>
 
         <div class="sidebar-section">
           <h2>圖層顯示</h2>
           <label class="layer-item">
             <input id="chkShowSource" type="checkbox" checked>
-            <span>原始日曆（唯讀 🔒）</span>
+            <span>原本的日曆（唯讀 🔒）</span>
           </label>
           <label class="layer-item">
             <input id="chkShowVirtual" type="checkbox" checked>
-            <span>Aeonics 虛擬行程</span>
+            <span>Aeonics 排程</span>
           </label>
           <label class="layer-item">
             <input id="chkShowCancelled" type="checkbox" checked>
@@ -823,10 +823,10 @@
     </div>
   </section>
 
-  <!-- 3. 新增 / 調整虛擬行程 Dialog -->
+  <!-- 3. 新增 / 編輯行程 Dialog -->
   <dialog id="eventFormDialog" aria-labelledby="eventFormHeading" closedby="closerequest">
     <div class="dlg-header">
-      <h1 id="eventFormHeading">建立虛擬行程</h1>
+      <h1 id="eventFormHeading">新增行程</h1>
       <button type="button" class="btn btn-icon dlg-close-btn" data-close-dialog="eventFormDialog" aria-label="關閉">✕</button>
     </div>
     <form id="eventForm">
@@ -895,7 +895,7 @@
   <!-- 5. 刪除確認 Dialog（取代原生確認彈窗） -->
   <dialog id="confirmDeleteDialog" aria-labelledby="confirmDeleteHeading">
     <div class="dlg-header">
-      <h1 id="confirmDeleteHeading">確定要刪除此虛擬行程？</h1>
+      <h1 id="confirmDeleteHeading">確定要刪除此行程？</h1>
     </div>
     <div class="dlg-body">
       <p id="confirmDeleteText" style="margin: 0;"></p>
@@ -980,7 +980,7 @@
       </div>
 
       <div class="field">
-        <label for="cfgMutationMode">虛擬行程修改策略</label>
+        <label for="cfgMutationMode">行程修改方式</label>
         <select id="cfgMutationMode">
           <option value="direct_write">direct_write（預設：直接修改與刪除）</option>
           <option value="append_tombstone">append_tombstone（修改時保留舊紀錄，僅管理員可刪）</option>
@@ -1488,7 +1488,7 @@
 
         if (existingEvent) {
           editingEventId = existingEvent.event_id;
-          el('eventFormHeading').textContent = '調整虛擬行程';
+          el('eventFormHeading').textContent = '編輯行程';
           el('evtTitleInput').value = existingEvent.title || '';
           el('evtStartInput').value = toLocalInputValue(existingEvent.start_iso);
           el('evtEndInput').value = toLocalInputValue(existingEvent.end_iso);
@@ -1498,7 +1498,7 @@
           el('evtColorInput').value = existingEvent.color || '#1A73E8';
         } else {
           editingEventId = null;
-          el('eventFormHeading').textContent = '建立虛擬行程';
+          el('eventFormHeading').textContent = '新增行程';
           el('evtTitleInput').value = '';
           const now = defaultStart ? new Date(defaultStart) : new Date(Date.now() + 3600000);
           const end = defaultEnd ? new Date(defaultEnd) : new Date(now.getTime() + 3600000);
@@ -1520,12 +1520,20 @@
         const meta = document.createElement('div');
         meta.className = 'detail-meta';
 
+        const sourceLabel =
+          ev.source_type === 'virtual'
+            ? (ev.created_by_key === 'Z_CALENDAR_SYNC' ? '同步日曆（可編輯）' : 'Aeonics 排程')
+            : (ev.source_calendar ? ev.source_calendar + '（唯讀）' : '原本的日曆（唯讀）');
+        const statusLabel =
+          ev.status === 'superseded'
+            ? '已取消（舊紀錄）'
+            : (ev.status === 'active' || !ev.status ? '有效' : ev.status);
         const rows = [
           ['標題', ev.title],
           ['開始', formatDisplayTime(ev.start_iso)],
           ['結束', formatDisplayTime(ev.end_iso)],
-          ['來源', ev.source_type === 'virtual' ? 'Aeonics 虛擬行程' : (ev.source_calendar || '原始日曆（唯讀）')],
-          ['狀態', ev.status || 'active'],
+          ['來源', sourceLabel],
+          ['狀態', statusLabel],
         ];
         if (ev.is_all_day) rows.push(['時段', '全天活動']);
         if (ev.location) rows.push(['地點', ev.location]);
