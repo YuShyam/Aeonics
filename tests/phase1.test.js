@@ -90,6 +90,15 @@ describe('Phase 1: 資料層、設定、稽核與高強度金鑰驗證', () => {
     assert.equal(reloaded.write_future_days, 30);
     assert.equal(reloaded.mutation_mode, 'direct_write');
 
+    // 容錯解析：模擬試算表手動輸入未加雙引號的 [id1, id2]
+    const cfgSheet = env.spreadsheet.getSheetByName(api.SHEET_NAMES.SYSTEM_CONFIG);
+    cfgSheet.getRange(2, 2).setValue('[unquoted_a@gmail.com, unquoted_b@group.calendar.google.com]');
+    const forgiving = api.getSystemConfig(true);
+    assert.deepEqual(forgiving.selected_calendar_ids, [
+      'unquoted_a@gmail.com',
+      'unquoted_b@group.calendar.google.com',
+    ]);
+
     const auditSheet = env.spreadsheet.getSheetByName(api.SHEET_NAMES.AUDIT_LOG);
     assert.equal(auditSheet.getLastRow(), 2); // 表頭 + 1 筆 CONFIG_UPDATED
   });

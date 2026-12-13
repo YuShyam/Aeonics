@@ -97,7 +97,7 @@ Aeonics 的做法是在中間加一層 Google Apps Script（GAS）閘道：所�
 
 * **Phase 1（已完成）**：5 張工作表初始化、`System_Config` 白名單與四象限檢核、同步 `Audit_Log` 與去敏、HMAC-SHA-512 + Pepper 驗證、`onEdit` 即時清快取。
 * **Phase 2（已完成）**：Google Calendar + HTTPS `.ics` 跨平台聚合、四象限防呆引擎（去重、Overbooking、雙修改模式）、RFC 5545 `.ics` 產生器、`doGet` / `doPost` 入口。
-* **Phase 3（待實作）**：FullCalendar v6 Web UI（月/週/日/清單視圖、樂觀更新與失敗回滾、拖曳調整、Owner 設定面板，嚴格遵守無 `innerHTML` 防 XSS）。
+* **Phase 3（已完成）**：FullCalendar v6 Web UI（`WebUI.html` + `WebAppController.js`，支援月/週/日/清單視圖、拖曳樂觀更新與失敗回滾、Owner 日曆勾選與金鑰管理面板，全程使用原生 `<dialog>`、SRI 雜湊與無 `innerHTML` 寫法防 XSS）。
 * **Phase 4（待實作）**：每日定時歸檔過期事件、`Audit_Log` 超過 20,000 列自動輪替至 `Audit_Log_Archive_NNN`（保留最新 5,000 列）、併發壓測。
 * **進階選配路線圖**：
   1. **專屬副日曆單向鏡像（需 `calendar` scope，選配）**：把 `Virtual_Events` 單向同步到個人帳號下的獨立副日曆（例 `Aeonics_Sandbox`），保留主日曆不動又能讓手機 Google Calendar App 秒級同步。

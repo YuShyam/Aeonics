@@ -310,6 +310,38 @@ function installGasMocks() {
     },
   };
 
+  globalThis.HtmlService = {
+    XFrameOptionsMode: {
+      ALLOWALL: 'ALLOWALL',
+      DEFAULT: 'DEFAULT',
+      DENY: 'DENY',
+    },
+    createHtmlOutputFromFile(filename) {
+      let title = '';
+      let xFrame = 'DEFAULT';
+      const metaTags = [];
+      return {
+        _filename: filename,
+        setTitle(t) {
+          title = t;
+          return this;
+        },
+        addMetaTag(name, content) {
+          metaTags.push({ name, content });
+          return this;
+        },
+        setXFrameOptionsMode(mode) {
+          xFrame = mode;
+          return this;
+        },
+        getTitle: () => title,
+        getXFrameOptionsMode: () => xFrame,
+        getMetaTags: () => metaTags,
+        getFilename: () => filename,
+      };
+    },
+  };
+
   return {
     spreadsheet,
     propsStore,
@@ -342,6 +374,7 @@ function loadPhase1Modules() {
     '../src/IcsBuilder.js',
     '../src/GatewayApi.js',
     '../src/SetupHelper.js',
+    '../src/WebAppController.js',
   ];
 
   const merged = {};

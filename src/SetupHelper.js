@@ -66,7 +66,7 @@ function setupStep1_Init(spreadsheetId) {
   Logger.log('=== Aeonics 步驟 1 初始化完成 ===');
   Logger.log('試算表 ID：%s', initRes.spreadsheetId);
   Logger.log('新建工作表：%s', initRes.createdSheets.join(', ') || '(皆已存在)');
-  Logger.log('補齊設定列數：%s', initRes.seededConfigCount);
+  Logger.log('補齊設定列數：%s', String(initRes.seededConfigCount));
   Logger.log('Pepper 狀態：%s', initRes.pepperCreated ? '已新建' : '沿用既有');
   Logger.log(
     'onEdit 觸發器：%s',
@@ -100,7 +100,7 @@ function setupStep2_ListMyCalendars() {
   for (let i = 0; i < list.length; i++) {
     Logger.log(
       '[%s] %s (%s) -> ID: %s',
-      i + 1,
+      String(i + 1),
       list[i].name,
       list[i].is_owned ? '自有' : '共用',
       list[i].id
@@ -189,17 +189,17 @@ function setupShowSubscriptionInfo() {
   Logger.log('=== Aeonics 目前設定與訂閱摘要 ===');
   Logger.log('Web App /exec 網址：%s', execUrl);
   Logger.log('.ics 訂閱網址格式：%s', icsTemplate);
-  Logger.log('Google 日曆數量：%s', config.selected_calendar_ids.length);
-  Logger.log('外部 HTTPS .ics 數量：%s', config.external_ics_urls.length);
+  Logger.log('Google 日曆數量：%s', String(config.selected_calendar_ids.length));
+  Logger.log('外部 HTTPS .ics 數量：%s', String(config.external_ics_urls.length));
   Logger.log(
     '四象限窗口：讀(過去 %s / 未來 %s)｜寫(過去 %s / 未來 %s)',
-    config.read_past_days,
-    config.read_future_days,
-    config.write_past_days,
-    config.write_future_days
+    String(config.read_past_days),
+    String(config.read_future_days),
+    String(config.write_past_days),
+    String(config.write_future_days)
   );
   Logger.log('修改模式：%s', config.mutation_mode);
-  Logger.log('啟用中的金鑰數：%s（明細：%s）', activeKeys.length, JSON.stringify(activeKeys));
+  Logger.log('啟用中的金鑰數：%s（明細：%s）', String(activeKeys.length), JSON.stringify(activeKeys));
 
   return {
     web_app_url: execUrl,

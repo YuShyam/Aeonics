@@ -25,7 +25,7 @@ Giving an AI agent direct OAuth access to Google Calendar opens your entire cale
 | :--- | :--- | :--- | :--- |
 | **Calendar apps** (Rainlendar, Apple Calendar, Google Calendar) | `GET ?format=ics` | Read-only `.ics` feed (RFC 5545 restricts `.ics` subscriptions to one-way `GET`) | Ready (Phase 2) |
 | **AI Agents & scripts** (Claude, GPT, Gemini, n8n, MCP) | `POST` JSON API | Read and write virtual events within configured windows | Ready (Phase 2) |
-| **Humans** | Web UI (`HtmlService`) | FullCalendar v6 view to inspect, drag-to-reschedule, and manage keys/settings | Planned (Phase 3) |
+| **Humans** | Web UI (`HtmlService`) | FullCalendar v6 view to inspect, drag-to-reschedule, and manage keys/settings | Ready (Phase 3) |
 
 > Note on Google Calendar `.ics` subscriptions: Google refreshes external `.ics` URLs slowly (often every 12–24 hours). Rainlendar lets you poll every 15 minutes. For instant human checks and edits, use the Phase 3 Web UI—or the planned secondary-calendar mirror in our roadmap.
 
@@ -50,11 +50,14 @@ Aeonics/
 │   ├── EventEngine.js            # Window guard, dedup, overbooking, tombstone/direct edit
 │   ├── IcsBuilder.js             # RFC 5545 .ics builder (CANCELLED status, folding, escaping)
 │   ├── GatewayApi.js             # Web App entry points (doGet / doPost)
-│   └── SetupHelper.js            # One-click editor helpers for init, calendar IDs & keys
+│   ├── SetupHelper.js            # One-click editor helpers for init, calendar IDs & keys
+│   ├── WebAppController.js       # Server-side RPC bridge for FullCalendar Web UI
+│   └── WebUI.html                # FullCalendar v6 frontend (optimistic UI & Owner console)
 ├── tests/
 │   ├── gasMock.js                # Local Node.js mock for GAS services
 │   ├── phase1.test.js            # Storage, config, audit, and auth tests
-│   └── phase2.test.js            # Engine, aggregation, ICS, and RBAC API tests
+│   ├── phase2.test.js            # Engine, aggregation, ICS, and RBAC API tests
+│   └── phase3.test.js            # Web UI RPC, RBAC, and static security checks
 ├── LICENSE                       # GNU AGPL-3.0
 ├── .clasp.json.example
 └── .gitignore
@@ -143,14 +146,14 @@ GET https://script.google.com/macros/s/<DEPLOY_ID>/exec?format=ics&key=<readonly
 Requires Node.js (uses built-in `node:test`, zero npm dependencies):
 
 ```powershell
-node --test tests/phase1.test.js tests/phase2.test.js
+node --test tests/phase1.test.js tests/phase2.test.js tests/phase3.test.js
 ```
 
 ## Roadmap
 
 * [x] **Phase 1**: Sheet schema, `System_Config`, synchronous `Audit_Log`, HMAC-SHA-512 + Pepper auth, `onEdit` cache invalidation.
 * [x] **Phase 2**: 4-quadrant time windows, switchable tombstone/direct mode, cross-platform read-only aggregation, `.ics` export, JSON API.
-* [ ] **Phase 3**: FullCalendar v6 Web UI with optimistic updates, drag-to-reschedule, and Owner settings panel.
+* [x] **Phase 3**: FullCalendar v6 Web UI with optimistic updates, drag-to-reschedule, and Owner settings panel.
 * [ ] **Phase 4**: Daily archiving trigger, `Audit_Log` row-count rotation, and concurrency/edge-case hardening.
 * [ ] **Optional Advanced Mode**: One-way mirror of `Virtual_Events` into a dedicated secondary Google Calendar (e.g., `Aeonics_Sandbox`) for instant mobile sync without touching primary calendars; plus optional CalDAV support for self-hosted OCI deployments.
 

@@ -111,18 +111,26 @@ function doGet(e) {
       );
     }
 
-    // 預設未指定 format：Phase 3 將回傳 FullCalendar Web UI（目前回傳服務狀態）
-    return jsonOutput_(
-      buildApiEnvelope(true, 200, {
-        service: 'Aeonics — The Safe Calendar Sandbox & ICS Engine for AI',
-        phase: 'Phase 2 (API & ICS Gateway Ready; Phase 3 Web UI Coming Soon)',
-        endpoints: {
-          ics_feed: 'GET ?format=ics&key=<readonly_key>',
-          json_view: 'GET ?format=json&key=<readonly_key>',
-          agent_api: 'POST (JSON body with key, action, payload)',
-        },
-      })
-    );
+    if (format === 'health') {
+      return jsonOutput_(
+        buildApiEnvelope(true, 200, {
+          service: 'Aeonics — The Safe Calendar Sandbox & ICS Engine for AI',
+          phase: 'Phase 3 (Web UI, ICS Feed & JSON API Ready)',
+          endpoints: {
+            web_ui: 'GET (default)',
+            ics_feed: 'GET ?format=ics&key=<readonly_key>',
+            json_view: 'GET ?format=json&key=<readonly_key>',
+            agent_api: 'POST (JSON body with key, action, payload)',
+          },
+        })
+      );
+    }
+
+    // 預設（或 ?format=ui）開啟 FullCalendar Web UI
+    return HtmlService.createHtmlOutputFromFile('WebUI')
+      .setTitle('Aeonics — Safe Calendar Sandbox')
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DENY);
   } catch (err) {
     Logger.log('[GatewayApi] doGet 未預期錯誤: %s', err.message);
     return jsonOutput_(

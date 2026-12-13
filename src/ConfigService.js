@@ -233,11 +233,25 @@ function parseConfigValue_(key, rawValue) {
     if (Array.isArray(rawValue)) {
       return rawValue;
     }
+    const rawStr = String(rawValue || '').trim();
+    if (!rawStr) {
+      return [];
+    }
     try {
-      const parsed = JSON.parse(String(rawValue || '[]'));
+      const parsed = JSON.parse(rawStr);
       return Array.isArray(parsed) ? parsed : [];
     } catch (err) {
-      return [];
+      // 容錯解析：支援試算表手動輸入未加雙引號的 [id1, id2] 或逗號／換行分隔清單
+      const stripped = rawStr.replace(/^\[/, '').replace(/\]$/, '');
+      const parts = stripped.split(/[,\n]+/);
+      const items = [];
+      for (let i = 0; i < parts.length; i++) {
+        const cleaned = parts[i].trim().replace(/^["']|["']$/g, '').trim();
+        if (cleaned) {
+          items.push(cleaned);
+        }
+      }
+      return items;
     }
   }
 

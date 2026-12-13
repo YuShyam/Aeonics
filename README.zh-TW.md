@@ -25,7 +25,7 @@ Aeonics 是架在原生行事曆與 AI Agent、外部工具之間的安全沙盒
 | :--- | :--- | :--- | :--- |
 | **日曆軟體**（Rainlendar、手機日曆、Google 日曆） | `GET ?format=ics` | 唯讀 `.ics` 訂閱（RFC 5545 訂閱端只會發 `GET`，無法回寫） | 已完成（Phase 2） |
 | **AI Agent 與腳本**（Claude、GPT、Gemini、n8n、MCP） | `POST` JSON API | 在允許的時間窗口內讀取與新增／改期虛擬行程 | 已完成（Phase 2） |
-| **人類操作** | Web UI（`HtmlService`） | FullCalendar v6 小型 Google 日曆介面，支援拖曳改期與管理設定 | 規劃中（Phase 3） |
+| **人類操作** | Web UI（`HtmlService`） | FullCalendar v6 小型 Google 日曆介面，支援拖曳改期與管理設定 | 已完成（Phase 3） |
 
 > 關於 Google Calendar 訂閱 `.ics`：Google 官方抓取外部 `.ics` 網址有 12～24 小時的延遲，Rainlendar 則可調成每 15 分鐘更新。需要即時看結果或手動調整時，會走 Phase 3 的 Web UI，或使用路線圖中的專屬副日曆單向鏡像模式。
 
@@ -50,11 +50,14 @@ Aeonics/
 │   ├── EventEngine.js            # 時間窗口、重複攔截、Overbooking、改期／直改引擎
 │   ├── IcsBuilder.js             # RFC 5545 .ics 產生器（STATUS:CANCELLED / 折行 / 跳脫）
 │   ├── GatewayApi.js             # Web App 入口（doGet / doPost）
-│   └── SetupHelper.js            # 編輯器一鍵精靈（初始化、列出日曆 ID、產三組起始金鑰）
+│   ├── SetupHelper.js            # 編輯器一鍵精靈（初始化、列出日曆 ID、產三組起始金鑰）
+│   ├── WebAppController.js       # Web UI 後端 RPC 橋接層
+│   └── WebUI.html                # FullCalendar v6 前端介面（樂觀更新、Owner 管理控制台）
 ├── tests/
 │   ├── gasMock.js                # 本地 Node.js GAS 服務模擬層
 │   ├── phase1.test.js            # Phase 1 資料層與資安測試
-│   └── phase2.test.js            # Phase 2 引擎、聚合、ICS 與 RBAC API 測試
+│   ├── phase2.test.js            # Phase 2 引擎、聚合、ICS 與 RBAC API 測試
+│   └── phase3.test.js            # Phase 3 Web UI 橋接與資安靜態檢查測試
 ├── LICENSE                       # GNU AGPL-3.0
 ├── .clasp.json.example
 └── .gitignore
@@ -143,14 +146,14 @@ GET https://script.google.com/macros/s/<DEPLOY_ID>/exec?format=ics&key=<readonly
 只需 Node.js，使用內建 `node:test`，不需安裝任何外部套件：
 
 ```powershell
-node --test tests/phase1.test.js tests/phase2.test.js
+node --test tests/phase1.test.js tests/phase2.test.js tests/phase3.test.js
 ```
 
 ## 開發路線圖
 
 * [x] **Phase 1**：試算表結構、`System_Config`、同步 `Audit_Log`、HMAC-SHA-512 + Pepper 驗證、`onEdit` 即時清快取。
 * [x] **Phase 2**：四象限時間窗口、可切換留痕／直改模式、跨平台唯讀聚合、`.ics` 訂閱出口、JSON API。
-* [ ] **Phase 3**：FullCalendar v6 Web UI（樂觀更新、拖曳改期、Owner 設定面板）。
+* [x] **Phase 3**：FullCalendar v6 Web UI（樂觀更新、拖曳改期、Owner 設定面板）。
 * [ ] **Phase 4**：每日過期歸檔排程、`Audit_Log` 按筆數輪替、併發與例外壓測。
 * [ ] **進階選配模式**：單向鏡像同步至個人專屬 Google 副日曆（例如 `Aeonics_Sandbox`），保留主日曆唯讀同時讓手機 App 秒級即時顯示；以及自架 OCI 託管版的原生 CalDAV 雙向同步支援。
 
