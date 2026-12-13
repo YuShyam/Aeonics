@@ -661,8 +661,8 @@
               <div class="field" style="margin-bottom: 0;">
                 <label for="wizardMutationMode">虛擬行程修改模式</label>
                 <select id="wizardMutationMode">
-                  <option value="direct_write" selected>直接改刪（預設，虛擬沙盒乾淨無殘留）</option>
-                  <option value="append_tombstone">留痕防誤刪（舊筆標 [已取消]）</option>
+                  <option value="direct_write" selected>直接修改與刪除（預設）</option>
+                  <option value="append_tombstone">修改時保留舊紀錄</option>
                 </select>
               </div>
               <div class="field" style="margin-bottom: 0;">
@@ -671,9 +671,9 @@
               </div>
             </div>
             <div class="field" style="margin-top: 14px; margin-bottom: 0;">
-              <label for="wizardMirrorCal">雙向同步輸出至專屬 Google 副日曆 Z（選填，需用 appsscript.mirror.json，支援多人共用）</label>
+              <label for="wizardMirrorCal">同步到指定的 Google 日曆（選填，可選共用日曆，需用 appsscript.mirror.json）</label>
               <select id="wizardMirrorCal">
-                <option value="">不啟用（純沙盒，僅透過 Web UI 與 .ics 查看）</option>
+                <option value="">不同步（只在這裡與 .ics 顯示）</option>
               </select>
             </div>
           </div>
@@ -695,7 +695,7 @@
 
       <div class="field">
         <div class="field-header">
-          <label for="doneIcsUrl">1) 給日曆軟體訂閱的 .ics 網址（Rainlendar / 手機行事曆）</label>
+          <label for="doneIcsUrl">1) 給日曆軟體訂閱的 .ics 網址（Rainlendar 或其他日曆軟體）</label>
           <button type="button" class="btn btn-sm copy-target-btn" data-copy-target="doneIcsUrl">一鍵複製</button>
         </div>
         <input id="doneIcsUrl" type="text" readonly style="font-family: monospace; font-size: 12px;">
@@ -786,7 +786,7 @@
         </div>
 
         <div class="sidebar-section">
-          <h2>目前沙盒規則</h2>
+          <h2>目前規則</h2>
           <div id="statusSummary" class="status-box">載入設定中...</div>
         </div>
 
@@ -952,23 +952,23 @@
       <div class="field">
         <label for="cfgMutationMode">虛擬行程修改策略</label>
         <select id="cfgMutationMode">
-          <option value="direct_write">direct_write（預設，協作者可直接改寫與刪除）</option>
-          <option value="append_tombstone">append_tombstone（舊筆標 [已取消] 留痕，僅 Owner 可刪）</option>
+          <option value="direct_write">direct_write（預設：直接修改與刪除）</option>
+          <option value="append_tombstone">append_tombstone（修改時保留舊紀錄，僅管理員可刪）</option>
         </select>
       </div>
 
       <div class="field">
-        <label for="cfgMirrorCal">雙向同步至專屬 Google 副日曆 Z（選填，支援手機直接編修與多人共用）</label>
+        <label for="cfgMirrorCal">同步到指定的 Google 日曆（選填，可選共用日曆）</label>
         <select id="cfgMirrorCal">
-          <option value="">不啟用（純沙盒模式）</option>
+          <option value="">不同步（只在這裡與 .ics 顯示）</option>
         </select>
       </div>
 
       <div class="field">
-        <label for="cfgAllowPostQueryKey">允許 POST 透過 URL Query (?key=...) 傳入非管理員金鑰（選配，供 Muse / Zapier 等僅支援 Query 密鑰注入的平台使用）</label>
+        <label for="cfgAllowPostQueryKey">允許 POST 網址帶 ?key=... 傳入一般金鑰（選填，供 Muse / Zapier 等平台使用）</label>
         <select id="cfgAllowPostQueryKey">
-          <option value="false">關閉（預設，最安全：僅允許 JSON Body）</option>
-          <option value="true">開啟（允許 readonly/contributor 走 ?key=...，仍禁止 owner 金鑰）</option>
+          <option value="false">關閉（預設：僅從請求內容傳入）</option>
+          <option value="true">開啟（允許唯讀與協作金鑰，仍禁止管理員金鑰）</option>
         </select>
       </div>
 
@@ -1034,7 +1034,7 @@
       </div>
       <div class="field">
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;">
-          <label for="adminIcsTemplateOutput" style="margin: 0;">共用 .ics 訂閱網址範本（給 Rainlendar / 手機日曆）</label>
+          <label for="adminIcsTemplateOutput" style="margin: 0;">共用 .ics 訂閱網址範本（給 Rainlendar 或其他日曆軟體）</label>
           <button id="btnCopyIcsTemplate" type="button" class="btn" style="padding: 3px 10px;">複製 .ics 網址</button>
         </div>
         <input id="adminIcsTemplateOutput" type="text" readonly style="font-family: monospace; font-size: 12px;">
@@ -1178,7 +1178,7 @@
         selectEl.replaceChildren();
         const noneOpt = document.createElement('option');
         noneOpt.value = '';
-        noneOpt.textContent = '不啟用（純沙盒，僅透過 Web UI 與 .ics 查看）';
+        noneOpt.textContent = '不同步（只在這裡與 .ics 顯示）';
         selectEl.appendChild(noneOpt);
 
         if (Array.isArray(cals)) {
@@ -1186,7 +1186,7 @@
             const c = cals[i];
             const opt = document.createElement('option');
             opt.value = c.id;
-            opt.textContent = '雙向同步：' + c.name + (c.is_owned ? '（自有）' : '（共用）');
+            opt.textContent = '同步至：' + c.name + (c.is_owned ? '（自有）' : '（共用）');
             selectEl.appendChild(opt);
           }
         }
@@ -1279,7 +1279,7 @@
           '讀取：過去 ' + formatWindowLabel(currentMeta.read_past_days) + ' / 未來 ' + formatWindowLabel(currentMeta.read_future_days),
           '寫入：過去 ' + formatWindowLabel(currentMeta.write_past_days) + ' / 未來 ' + formatWindowLabel(currentMeta.write_future_days),
           '模式：' + currentMeta.mutation_mode,
-          'Z 日曆雙向同步：' + (currentMeta.mirror_calendar_id ? '已啟用' : '未啟用'),
+          'Google 日曆同步：' + (currentMeta.mirror_calendar_id ? '已開啟' : '未開啟'),
         ];
         for (let i = 0; i < lines.length; i++) {
           const span = document.createElement('span');
@@ -1878,7 +1878,7 @@
             el('quickFillKeyInput').value = res.key && res.key.raw_key ? res.key.raw_key : '';
             updateAdminQuickTemplates();
           } else if (res.ics_subscribe_url) {
-            el('mintedResultLabel').textContent = '日曆軟體 .ics 訂閱網址（整行複製貼進 Rainlendar / 手機日曆，僅顯示這次）';
+            el('mintedResultLabel').textContent = '日曆軟體 .ics 訂閱網址（整行複製貼進 Rainlendar 或其他日曆軟體，僅顯示這次）';
             el('mintedKeyOutput').value = res.ics_subscribe_url;
             el('quickFillKeyInput').value = res.key && res.key.raw_key ? res.key.raw_key : '';
             updateAdminQuickTemplates();

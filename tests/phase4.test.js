@@ -122,7 +122,7 @@ describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日�
       'Owner_Test'
     );
     assert.equal(cfgRes.ok, true);
-    assert.ok(cfgRes.warnings.some((w) => w.includes('跳過回讀 Z 日曆')));
+    assert.ok(cfgRes.warnings.some((w) => w.includes('跳過唯讀讀取防重複')));
     assert.ok(cfgRes.warnings.some((w) => w.includes('appsscript.mirror.json')));
 
     // 1. 建立虛擬事件應同步鏡像到 Z，並於 Virtual_Events 第 12 欄寫入 mirror_event_id

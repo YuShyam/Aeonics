@@ -22,32 +22,30 @@ Aeonics 的做法是在中間加一層 Google Apps Script（GAS）閘道：所�
 | **日曆軟體**（Rainlendar、Apple/Google 日曆） | `GET ?format=ics&key=...` | **純唯讀**。RFC 5545 訂閱端只會發 `GET`，因此只接受 `readonly` 金鑰 |
 | **AI Agent / 腳本**（Claude、GPT、n8n、MCP） | `POST`（JSON Body 帶 `key`） | 依權限讀取混合視圖、在允許窗口內新增或調整虛擬行程 |
 | **人類使用者** | Web UI（`HtmlService` + FullCalendar v6） | 檢視混合行程、點選或拖曳調整、管理系統設定與金鑰（Phase 3） |
-| **人類使用者（手機／多人協作）** | 選配 Z 日曆雙向同步（`CalendarApp`） | 把虛擬行程 `V` 雙向同步到專屬或多人共用的 Google 副日曆 `Z`（隨需 Pull-Diff，非 WebDAV） |
+| **人類使用者（Google 日曆協作）** | 選配雙向同步日曆（`CalendarApp`） | 與指定的專屬或多人共用 Google 日曆雙向同步（隨需 Pull-Diff，非 WebDAV） |
 
-### 2.1 資料流架構：`A + B + C -> V <-> Z`
+### 2.1 資料流架構：原本的日曆（唯讀）→ 試算表暫存 ↔ 指定同步日曆
 
 ```
-[唯讀來源日曆群]
-  A：個人 Google 主日曆 / 共用日曆（calendar.readonly）
-  B：外部 HTTPS .ics（Outlook / iCloud / 公司行事曆）
-  C：節慶 / 團隊共用日曆
-          │  唯讀聚合 + 四象限時間窗口過濾（自動排除 Z 同步日曆防重複）
+[受保護的原本日曆（唯讀）]
+  個人 Google 主日曆／外部 HTTPS .ics（Outlook / iCloud）／節慶與團隊日曆
+          │  唯讀聚合 ＋ 四象限時間窗口過濾（自動排除指定同步日曆防重複）
           ▼
-[V：Aeonics 虛擬日曆層（Google Sheet：Virtual_Events）] ◄── 多人 AI Agent (各自金鑰) / Web UI
+[試算表暫存層（Google Sheet：Virtual_Events）] ◄── 多人 AI Agent（各自金鑰）/ Web UI
           │
           ├──► .ics 訂閱端點（GET ?format=ics&key=...）──► Rainlendar / Apple / Thunderbird
           │
-          └──► [選配雙向同步] ◄──► Z：專屬或多人共用副日曆（Google 原生 API）
-                 （需 appsscript.mirror.json）  手機直接編修／新增／刪除可同步回 V，原日曆零異動
+          └──► [選配雙向同步] ◄──► 指定同步的專屬或共用 Google 日曆（原生 CalendarApp API）
+                 （需 appsscript.mirror.json）  在網頁或 App 直接編修／新增／刪除可同步回試算表
 ```
 
 ```mermaid
 flowchart LR
-    A["A/B/C 原始日曆群<br/>(Google + HTTPS .ics 唯讀)"] -->|唯讀聚合| V["V: Virtual_Events<br/>(Google Sheet 安全沙盒)"]
+    A["原本的日曆（唯讀）<br/>Google + HTTPS .ics"] -->|唯讀聚合| V["試算表暫存層<br/>Virtual_Events"]
     AI["多人 AI Agent（各自金鑰）"] -->|POST JSON + 金鑰| V
     UI["Web UI (FullCalendar v6)"] <-->|檢視 / 拖曳改期| V
     V -->|.ics 唯讀訂閱| ICS["Rainlendar / 日曆軟體"]
-    V <-->|"選配雙向同步<br/>(Pull-Diff 原生 CalendarApp，支援多人共用)"| Z["Z: 專屬／共用 Google 副日曆<br/>(讀取來源時自動略過)"]
+    V <-->|"選配雙向同步<br/>(Pull-Diff 原生 CalendarApp，支援共用)"| Z["指定同步的 Google 日曆<br/>(讀取唯讀來源時自動跳過)"]
 ```
 
 ---
@@ -58,7 +56,7 @@ flowchart LR
    * `appsscript.json` 鎖定 `https://www.googleapis.com/auth/calendar.readonly`。即使有人把共用日曆開成完整編輯權，Google 平台層仍會擋掉所有回寫。
    * 外部平台（Outlook / iCloud / Fastmail）透過 HTTPS `.ics` 訂閱只讀進來，並做 SSRF 檢查（禁止 HTTP 與本機／內網 IP）。
 2. **可切換的虛擬行程修改策略（`mutation_mode`）**：
-   * **`direct_write`（預設）**：因為寫入皆隔離於虛擬沙盒 `V`，預設允許 `contributor` 直接原地改寫或刪除虛擬行程，維持日曆畫面簡潔；變更前後快照仍同步寫進 `Audit_Log`。
+   * **`direct_write`（預設）**：因為寫入皆隔離於試算表暫存層，預設允許 `contributor` 直接改寫或刪除排程，維持日曆畫面簡潔；變更前後快照仍同步寫進 `Audit_Log`。
    * **`append_tombstone`（選配）**：改期時在同一個 `ScriptLock` 內把舊筆標成 `superseded`（標題加 `[已取消] `、顏色 `#9E9E9E`、關閉通知），並建一筆帶 `parent_event_id` 的新紀錄。此模式下僅 `owner` 可刪除。
 3. **四象限獨立時間窗口**：
    * `read_past_days`（預設 `0`）、`read_future_days`（預設 `14`）、`write_past_days`（預設 `0`）、`write_future_days`（預設 `14`）。
@@ -127,6 +125,6 @@ flowchart LR
 * **Phase 2（已完成）**：Google Calendar + HTTPS `.ics` 跨平台聚合、四象限防呆引擎（去重、Overbooking、雙修改模式）、RFC 5545 `.ics` 產生器、`doGet` / `doPost` 入口。
 * **Phase 3（已完成）**：FullCalendar v6 Web UI（`WebUI.html` + `WebAppController.js`，支援月/週/日/清單視圖、拖曳樂觀更新與失敗回滾、Owner 日曆勾選與金鑰管理面板，全程使用原生 `<dialog>`、SRI 雜湊與無 `innerHTML` 寫法防 XSS）。
 * **Phase 4（已完成）**：`ArchiverService` 每日凌晨 3 點定時觸發歸檔過期與已刪除行程至 `Archived_Events`、`Audit_Log` 超過 `audit_max_rows`（預設 20,000 列）自動先寫後刪輪替至 `Audit_Log_Archive_NNN`（保留最新 `audit_keep_rows` 列），並相容舊表自動補齊第 12 欄 `mirror_event_id`。
-* **專屬／共用副日曆雙向同步（`V <-> Z`，已完成，選配）**：`MirrorService` + `appsscript.mirror.json`（保留雙設定檔安全邊界：預設唯讀，啟用時切換 `calendar` OAuth scope）。改採**隨需拉取比對（On-Demand Pull-Diff，15 秒快取節流）**取代僅支援自有日曆的 `onEventUpdated` 觸發器，因此不論自有副日曆或團隊共用的 Google 副日曆皆可設定為 `Z`。人類成員直接在手機編修、刪除或新增的行程會自動回寫進 `V`（記為 `MIRROR_PULL_CREATE` / `MIRROR_PULL_UPDATE` / `MIRROR_PULL_DELETE`），並支援多人各自持有 `contributor` AI 金鑰共同協作；寫入失敗採 Fail-Soft 記錄 `MIRROR_SYNC_ERROR`，來源聚合自動跳過 Z 日曆防重複。
+* **專屬／共用日曆雙向同步（已完成，選配）**：`MirrorService` + `appsscript.mirror.json`（保留雙設定檔安全邊界：預設唯讀，啟用時切換 `calendar` OAuth scope）。改採**隨需拉取比對（On-Demand Pull-Diff，15 秒快取節流）**取代僅支援自有日曆的 `onEventUpdated` 觸發器，因此不論自有副日曆或團隊共用的 Google 日曆皆可指定為同步目標。成員在網頁或 App 直接編修、刪除、新增的行程會自動回寫進試算表（記為 `MIRROR_PULL_CREATE` / `MIRROR_PULL_UPDATE` / `MIRROR_PULL_DELETE`），並支援多人各自持有 `contributor` AI 金鑰共同協作；寫入失敗採 Fail-Soft 記錄 `MIRROR_SYNC_ERROR`，來源聚合自動跳過這本同步日曆防重複。
 * **未來商業化評估**：
   * **OCI 自架託管版**：支援原生 CalDAV 雙向同步給需要免寫程式直接掛載的用戶。

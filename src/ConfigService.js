@@ -495,12 +495,12 @@ function updateSystemConfig(patch, actorKeyName) {
       updatedConfig.selected_calendar_ids.indexOf(updatedConfig.mirror_calendar_id) !== -1
     ) {
       warnings.push(
-        '鏡像輸出日曆（Z）同時出現在唯讀來源勾選中：系統已自動跳過回讀 Z 日曆，避免行程重複顯示。'
+        '此日曆已設為雙向同步，系統會自動跳過唯讀讀取防重複（既有行程將允許 AI 調整）。'
       );
     }
     if (Object.prototype.hasOwnProperty.call(patch, 'mirror_calendar_id')) {
       warnings.push(
-        '已啟用 V <-> Z 雙向同步副日曆（支援共用日曆）：請確認 appsscript.json 已使用包含 calendar 讀寫權限的版本（dist-gas/appsscript.mirror.json），並建議使用獨立共用／副日曆專門協作 AI 行程。'
+        '已開啟 Google 日曆雙向同步，請確認已套用 dist-gas/appsscript.mirror.json，並建議選用專門給 AI 協作的日曆。'
       );
     }
   }

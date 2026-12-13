@@ -214,12 +214,12 @@ const CONFIG_BOUNDS = Object.freeze({
 const CONFIG_DESCRIPTIONS = Object.freeze({
   selected_calendar_ids: '唯讀聚合的 Google 日曆 ID 清單（JSON 陣列）',
   external_ics_urls: '唯讀聚合的外部 HTTPS .ics 訂閱網址（支援 Outlook / iCloud / Fastmail 等）',
-  mirror_calendar_id: '選配：單向鏡像虛擬行程的專屬 Google 副日曆 ID（留空為純沙盒模式）',
+  mirror_calendar_id: '選填：同步新排程的 Google 日曆 ID（留空代表不同步）',
   read_past_days: '允許讀取的過去天數（0、7、14、30、60、90、365 或 -1 代表全部）',
   read_future_days: '允許讀取的未來天數（7、14、30、60、90、365 或 -1 代表全部）',
   write_past_days: '允許補登或修改的過去天數（0 代表不允許補登過去，或填天數 / -1 代表全部）',
   write_future_days: '允許寫入的未來天數上限（7、14、30、60、90、365 或 -1 代表全部）',
-  mutation_mode: '虛擬行程修改模式：direct_write（預設，於虛擬沙盒 V 內乾淨改刪）或 append_tombstone（舊筆標 [已取消] 留痕）',
+  mutation_mode: '行程修改方式：direct_write（預設：直接修改與刪除）或 append_tombstone（修改時保留舊紀錄）',
   allow_post_query_key: '選配：是否允許 POST 從 URL Query (?key=...) 讀取 readonly/contributor 金鑰（預設 FALSE；僅建議在 Muse/Zapier 等無法把密鑰注入 JSON Body 的平台開啟，owner 金鑰仍永遠禁止走 URL）',
   timezone: '系統預設時區（IANA 格式，例如 Asia/Taipei）',
   audit_max_rows: 'Audit_Log 觸發自動歸檔輪替的列數上限',
@@ -1373,12 +1373,12 @@ function updateSystemConfig(patch, actorKeyName) {
       updatedConfig.selected_calendar_ids.indexOf(updatedConfig.mirror_calendar_id) !== -1
     ) {
       warnings.push(
-        '鏡像輸出日曆（Z）同時出現在唯讀來源勾選中：系統已自動跳過回讀 Z 日曆，避免行程重複顯示。'
+        '此日曆已設為雙向同步，系統會自動跳過唯讀讀取防重複（既有行程將允許 AI 調整）。'
       );
     }
     if (Object.prototype.hasOwnProperty.call(patch, 'mirror_calendar_id')) {
       warnings.push(
-        '已啟用 V <-> Z 雙向同步副日曆（支援共用日曆）：請確認 appsscript.json 已使用包含 calendar 讀寫權限的版本（dist-gas/appsscript.mirror.json），並建議使用獨立共用／副日曆專門協作 AI 行程。'
+        '已開啟 Google 日曆雙向同步，請確認已套用 dist-gas/appsscript.mirror.json，並建議選用專門給 AI 協作的日曆。'
       );
     }
   }
@@ -3961,7 +3961,7 @@ function setupStep2_ListMyCalendars() {
 
 /**
  * 【步驟 3】一次建立三種起始金鑰（readonly / contributor / owner），
- * 並在執行記錄印出可直接貼進 Rainlendar / 手機日曆的完整 .ics 訂閱網址。
+ * 並在執行記錄印出可直接貼進 Rainlendar 或其他日曆軟體的完整 .ics 訂閱網址。
  *
  * @param {string} [webAppUrl] 已部署的 /exec 網址（選填；若提供且合法會一併存進 Script Properties）
  * @returns {{web_app_url: string, ics_subscribe_url: string, keys: Object}} 建立結果與唯一一次明文金鑰
@@ -3989,7 +3989,7 @@ function setupStep3_MintInitialKeys(webAppUrl) {
   // TODO(security): GAS 編輯器沒有 CLI stdout，此處僅在 Owner 手動執行初始化時透過 Logger.log 顯示唯一一次明文金鑰與 .ics 訂閱網址，絕不寫入 Audit_Log 或試算表。
   Logger.log('=== Aeonics 步驟 3：起始金鑰已建立（明文僅顯示這一次，請立刻複製保存）===');
   Logger.log('');
-  Logger.log('1) 【給日曆軟體訂閱的 .ics 網址】（直接複製整行貼進 Rainlendar / 手機行事曆）：');
+  Logger.log('1) 【給日曆軟體訂閱的 .ics 網址】（直接複製整行貼進 Rainlendar 或其他日曆軟體）：');
   Logger.log(icsUrl);
   Logger.log('');
   Logger.log('2) 【給 AI Agent 的一鍵接入指令】（把以下虛線內整段複製貼給你的 AI 即可）：');
