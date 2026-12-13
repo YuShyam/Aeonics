@@ -109,6 +109,7 @@ function installGasMocks() {
   const lockState = { failNextTryLock: false, locked: false };
   const calendars = new Map();
   const externalResponses = new Map();
+  let serviceUrl = 'https://script.google.com/macros/s/mock-deploy-id/exec';
 
   const toSignedBytes = (buf) => Array.from(buf).map((b) => (b > 127 ? b - 256 : b));
 
@@ -221,6 +222,11 @@ function installGasMocks() {
   };
 
   globalThis.ScriptApp = {
+    getService() {
+      return {
+        getUrl: () => serviceUrl,
+      };
+    },
     getProjectTriggers() {
       return triggers.map((fn) => ({
         getHandlerFunction: () => fn,
@@ -252,6 +258,17 @@ function installGasMocks() {
   globalThis.CalendarApp = {
     getCalendarById(id) {
       return calendars.get(id) || null;
+    },
+    getAllCalendars() {
+      const list = [];
+      for (const [id, cal] of calendars.entries()) {
+        list.push({
+          getId: () => id,
+          getName: () => (cal.getName ? cal.getName() : id),
+          isOwnedByMe: () => (cal.isOwnedByMe ? cal.isOwnedByMe() : true),
+        });
+      }
+      return list;
     },
   };
 
@@ -302,6 +319,9 @@ function installGasMocks() {
     logs,
     calendars,
     externalResponses,
+    setServiceUrl: (u) => {
+      serviceUrl = u;
+    },
   };
 }
 
@@ -321,6 +341,7 @@ function loadPhase1Modules() {
     '../src/EventEngine.js',
     '../src/IcsBuilder.js',
     '../src/GatewayApi.js',
+    '../src/SetupHelper.js',
   ];
 
   const merged = {};

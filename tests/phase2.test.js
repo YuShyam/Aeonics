@@ -388,4 +388,57 @@ describe('Phase 2: 防呆寫入引擎、跨平台唯讀聚合、ICS 與 JSON API
     assert.equal(srcDel.ok, false);
     assert.equal(srcDel.status, 403);
   });
+
+  it('SetupHelper 應支援一鍵初始化、列出日曆 ID、產生三把金鑰與完整 .ics 訂閱網址', () => {
+    const step1 = api.setupStep1_Init('mock-spreadsheet-id-001');
+    assert.equal(step1.init.spreadsheetId, 'mock-spreadsheet-id-001');
+    assert.equal(step1.trigger.alreadyExists, false);
+
+    env.calendars.set('primary@gmail.com', {
+      getName: () => '個人主日曆',
+      isOwnedByMe: () => true,
+      getEvents: () => [],
+    });
+    env.calendars.set('team@group.calendar.google.com', {
+      getName: () => '團隊共用日曆',
+      isOwnedByMe: () => false,
+      getEvents: () => [],
+    });
+
+    const calList = api.setupStep2_ListMyCalendars();
+    assert.equal(calList.length, 2);
+    assert.equal(calList[0].id, 'primary@gmail.com');
+    assert.equal(calList[1].is_owned, false);
+
+    const step3 = api.setupStep3_MintInitialKeys(
+      'https://script.google.com/macros/s/demo-deploy/exec'
+    );
+    assert.equal(
+      step3.web_app_url,
+      'https://script.google.com/macros/s/demo-deploy/exec'
+    );
+    assert.match(
+      step3.ics_subscribe_url,
+      /^https:\/\/script\.google\.com\/macros\/s\/demo-deploy\/exec\?format=ics&key=vcg_ro_[a-f0-9]{64}$/
+    );
+    assert.equal(step3.keys.readonly.role, 'readonly');
+    assert.equal(step3.keys.contributor.role, 'contributor');
+    assert.equal(step3.keys.owner.role, 'owner');
+
+    // 用剛產出的 readonly 金鑰直接打 doGet ?format=ics 應成功輸出 iCalendar
+    const icsResp = api.doGet({
+      parameter: { format: 'ics', key: step3.keys.readonly.raw_key },
+    });
+    assert.equal(icsResp.getMimeType(), 'text/calendar');
+    assert.ok(icsResp.getContent().includes('BEGIN:VCALENDAR'));
+
+    // setupShowSubscriptionInfo 絕不可洩漏雜湊或明文金鑰
+    const info = api.setupShowSubscriptionInfo();
+    assert.equal(info.web_app_url, 'https://script.google.com/macros/s/demo-deploy/exec');
+    assert.ok(info.active_keys.length >= 6);
+    const infoJson = JSON.stringify(info);
+    assert.equal(infoJson.includes(step3.keys.readonly.raw_key), false);
+    assert.equal(infoJson.includes(step3.keys.owner.raw_key), false);
+    assert.equal(infoJson.includes('key_hash'), false);
+  });
 });

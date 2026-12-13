@@ -1,0 +1,220 @@
+/**
+ * @fileoverview 新手上路一鍵輔助工具（SetupHelper）。
+ * 專供部署者在 Apps Script 編輯器內直接點選「執行」，
+ * 依序完成初始化、列出可用的 Google 日曆 ID、產生三組起始金鑰並組出可直接貼進日曆軟體的 .ics 網址。
+ */
+
+/** @const {RegExp} 合法的 GAS Web App 永久 /exec 網址格式 */
+const VALID_EXEC_URL_PATTERN_ = /^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/i;
+
+/**
+ * 解析目前部署的 Web App /exec 網址。
+ * 優先順序：傳入覆寫值 -> Script Properties (VCG_WEB_APP_URL) -> ScriptApp.getService().getUrl()。
+ *
+ * @param {string} [overrideUrl] 手動傳入的 /exec 網址
+ * @returns {string} 有效的 /exec 網址，或提示佔位符
+ */
+function resolveWebAppExecUrl_(overrideUrl) {
+  const candidates = [];
+  if (typeof overrideUrl === 'string' && overrideUrl.trim()) {
+    candidates.push(overrideUrl.trim());
+  }
+
+  try {
+    const saved = PropertiesService.getScriptProperties().getProperty(
+      SCRIPT_PROP_KEYS.WEB_APP_URL
+    );
+    if (saved && saved.trim()) {
+      candidates.push(saved.trim());
+    }
+  } catch (err) {
+    Logger.log('[SetupHelper] 讀取 VCG_WEB_APP_URL 失敗: %s', err.message);
+  }
+
+  try {
+    if (typeof ScriptApp !== 'undefined' && ScriptApp.getService) {
+      const svc = ScriptApp.getService();
+      const autoUrl = svc && svc.getUrl ? svc.getUrl() : '';
+      if (autoUrl && autoUrl.trim()) {
+        candidates.push(autoUrl.trim());
+      }
+    }
+  } catch (err) {
+    Logger.log('[SetupHelper] 取得 ScriptApp Service URL 失敗: %s', err.message);
+  }
+
+  for (let i = 0; i < candidates.length; i++) {
+    if (VALID_EXEC_URL_PATTERN_.test(candidates[i])) {
+      return candidates[i];
+    }
+  }
+
+  return '<你的_WebApp_/exec_網址>';
+}
+
+/**
+ * 【步驟 1】一鍵初始化試算表分頁、產生 Pepper 並安裝 onEdit 快取清除觸發器。
+ * 若此 Apps Script 是從 Google Sheet「擴充功能 -> Apps Script」開啟，可不傳 spreadsheetId。
+ *
+ * @param {string} [spreadsheetId] 目標 Google Sheet ID（綁定式腳本可省略）
+ * @returns {{init: Object, trigger: Object}} 初始化與觸發器結果
+ */
+function setupStep1_Init(spreadsheetId) {
+  const initRes = initializeGateway(spreadsheetId);
+  const triggerRes = installOnEditTrigger();
+
+  Logger.log('=== Aeonics 步驟 1 初始化完成 ===');
+  Logger.log('試算表 ID：%s', initRes.spreadsheetId);
+  Logger.log('新建工作表：%s', initRes.createdSheets.join(', ') || '(皆已存在)');
+  Logger.log('補齊設定列數：%s', initRes.seededConfigCount);
+  Logger.log('Pepper 狀態：%s', initRes.pepperCreated ? '已新建' : '沿用既有');
+  Logger.log(
+    'onEdit 觸發器：%s',
+    triggerRes.installed ? '已安裝' : '已存在（不重複安裝）'
+  );
+
+  return { init: initRes, trigger: triggerRes };
+}
+
+/**
+ * 【步驟 2】列出目前帳號所有可讀取的 Google 日曆與對應「日曆 ID」。
+ * 執行後可從執行記錄直接複製 JSON 陣列，貼進 System_Config 的 selected_calendar_ids。
+ *
+ * @returns {Array<{name: string, id: string, is_owned: boolean}>} 日曆清單
+ */
+function setupStep2_ListMyCalendars() {
+  const allCals = CalendarApp.getAllCalendars();
+  const list = [];
+  const ids = [];
+
+  for (let i = 0; i < allCals.length; i++) {
+    const cal = allCals[i];
+    const id = cal.getId();
+    const name = cal.getName() || id;
+    const isOwned = Boolean(cal.isOwnedByMe && cal.isOwnedByMe());
+    list.push({ name: name, id: id, is_owned: isOwned });
+    ids.push(id);
+  }
+
+  Logger.log('=== Aeonics 步驟 2：帳號內可讀取的 Google 日曆 ===');
+  for (let i = 0; i < list.length; i++) {
+    Logger.log(
+      '[%s] %s (%s) -> ID: %s',
+      i + 1,
+      list[i].name,
+      list[i].is_owned ? '自有' : '共用',
+      list[i].id
+    );
+  }
+  Logger.log('可直接複製以下陣列，貼到 System_Config 的 selected_calendar_ids（自行刪減不要的日曆）：');
+  Logger.log(JSON.stringify(ids));
+
+  return list;
+}
+
+/**
+ * 【步驟 3】一次建立三種起始金鑰（readonly / contributor / owner），
+ * 並在執行記錄印出可直接貼進 Rainlendar / 手機日曆的完整 .ics 訂閱網址。
+ *
+ * @param {string} [webAppUrl] 已部署的 /exec 網址（選填；若提供且合法會一併存進 Script Properties）
+ * @returns {{web_app_url: string, ics_subscribe_url: string, keys: Object}} 建立結果與唯一一次明文金鑰
+ */
+function setupStep3_MintInitialKeys(webAppUrl) {
+  if (typeof webAppUrl === 'string' && VALID_EXEC_URL_PATTERN_.test(webAppUrl.trim())) {
+    PropertiesService.getScriptProperties().setProperty(
+      SCRIPT_PROP_KEYS.WEB_APP_URL,
+      webAppUrl.trim()
+    );
+  }
+
+  const execUrl = resolveWebAppExecUrl_(webAppUrl);
+  const roRes = createAccessKey('Rainlendar_ICS', ROLES.READONLY, '', 'SETUP_HELPER');
+  const ctRes = createAccessKey('AI_Agent_Main', ROLES.CONTRIBUTOR, '', 'SETUP_HELPER');
+  const owRes = createAccessKey('Owner_Admin', ROLES.OWNER, '', 'SETUP_HELPER');
+
+  if (!roRes.ok || !ctRes.ok || !owRes.ok) {
+    throw new Error('建立起始金鑰失敗，請確認已先執行 setupStep1_Init() 初始化試算表。');
+  }
+
+  const icsUrl = execUrl + '?format=ics&key=' + roRes.key.raw_key;
+
+  // TODO(security): GAS 編輯器沒有 CLI stdout，此處僅在 Owner 手動執行初始化時透過 Logger.log 顯示唯一一次明文金鑰與 .ics 訂閱網址，絕不寫入 Audit_Log 或試算表。
+  Logger.log('=== Aeonics 步驟 3：起始金鑰已建立（明文僅顯示這一次，請立刻複製保存）===');
+  Logger.log('');
+  Logger.log('1) 【給日曆軟體訂閱的 .ics 網址】（直接複製整行貼進 Rainlendar / 手機行事曆）：');
+  Logger.log(icsUrl);
+  Logger.log('');
+  Logger.log('2) 【給 AI Agent / 自動化腳本用】');
+  Logger.log('   POST 網址：%s', execUrl);
+  Logger.log('   contributor 金鑰：%s', ctRes.key.raw_key);
+  Logger.log('');
+  Logger.log('3) 【Owner 管理員金鑰】（請妥善保存，勿放進網址或公開程式碼）：');
+  Logger.log('   owner 金鑰：%s', owRes.key.raw_key);
+
+  return {
+    web_app_url: execUrl,
+    ics_subscribe_url: icsUrl,
+    keys: {
+      readonly: roRes.key,
+      contributor: ctRes.key,
+      owner: owRes.key,
+    },
+  };
+}
+
+/**
+ * 檢視目前訂閱資訊、有效金鑰前綴與四象限設定摘要（絕不輸出雜湊或明文金鑰）。
+ *
+ * @returns {Object} 目前狀態摘要
+ */
+function setupShowSubscriptionInfo() {
+  const execUrl = resolveWebAppExecUrl_();
+  const config = getSystemConfig(true);
+  const keys = loadKeyIndex_(true);
+
+  const activeKeys = [];
+  for (let i = 0; i < keys.length; i++) {
+    if (keys[i].is_active) {
+      activeKeys.push({
+        key_name: keys[i].key_name,
+        key_prefix: keys[i].key_prefix,
+        role: keys[i].role,
+        expires_at: keys[i].expires_at || '(永久)',
+      });
+    }
+  }
+
+  const icsTemplate = execUrl + '?format=ics&key=<你的_readonly_金鑰>';
+
+  Logger.log('=== Aeonics 目前設定與訂閱摘要 ===');
+  Logger.log('Web App /exec 網址：%s', execUrl);
+  Logger.log('.ics 訂閱網址格式：%s', icsTemplate);
+  Logger.log('Google 日曆數量：%s', config.selected_calendar_ids.length);
+  Logger.log('外部 HTTPS .ics 數量：%s', config.external_ics_urls.length);
+  Logger.log(
+    '四象限窗口：讀(過去 %s / 未來 %s)｜寫(過去 %s / 未來 %s)',
+    config.read_past_days,
+    config.read_future_days,
+    config.write_past_days,
+    config.write_future_days
+  );
+  Logger.log('修改模式：%s', config.mutation_mode);
+  Logger.log('啟用中的金鑰數：%s（明細：%s）', activeKeys.length, JSON.stringify(activeKeys));
+
+  return {
+    web_app_url: execUrl,
+    ics_url_template: icsTemplate,
+    config: config,
+    active_keys: activeKeys,
+  };
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    resolveWebAppExecUrl_,
+    setupStep1_Init,
+    setupStep2_ListMyCalendars,
+    setupStep3_MintInitialKeys,
+    setupShowSubscriptionInfo,
+  };
+}

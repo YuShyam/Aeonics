@@ -49,7 +49,8 @@ Aeonics/
 │   ├── CalendarSourceService.js  # Google Calendar + HTTPS .ics read-only aggregation
 │   ├── EventEngine.js            # Window guard, dedup, overbooking, tombstone/direct edit
 │   ├── IcsBuilder.js             # RFC 5545 .ics builder (CANCELLED status, folding, escaping)
-│   └── GatewayApi.js             # Web App entry points (doGet / doPost)
+│   ├── GatewayApi.js             # Web App entry points (doGet / doPost)
+│   └── SetupHelper.js            # One-click editor helpers for init, calendar IDs & keys
 ├── tests/
 │   ├── gasMock.js                # Local Node.js mock for GAS services
 │   ├── phase1.test.js            # Storage, config, audit, and auth tests
@@ -59,18 +60,47 @@ Aeonics/
 └── .gitignore
 ```
 
-## Setup (Google Apps Script)
+## Setup (4 Steps)
 
+### Step 1: Initialize the Sheet
 1. Create a blank Google Sheet and copy its ID from the URL (`/d/<SPREADSHEET_ID>/edit`).
-2. Copy `.clasp.json.example` to `.clasp.json`, fill in your Apps Script project ID, and run `clasp push` (or copy the files from `src/` into the Apps Script editor).
-3. Run `initializeGateway('YOUR_SPREADSHEET_ID')` once in the Apps Script editor:
-   * Creates `Virtual_Events`, `Audit_Log`, `Access_Keys`, `System_Config`, and `Archived_Events`.
-   * Generates a 256-bit `VCG_KEY_PEPPER` inside Script Properties.
-4. Run `installOnEditTrigger()` so editing `Access_Keys` or `System_Config` in the Sheet clears the cache immediately.
-5. Run `createAccessKey('Owner_Main', 'owner', '2027-03-13T00:00:00Z', 'INIT')` to mint your first owner key. Copy `raw_key` right away—only its hash is stored.
-6. Deploy as a **Web App** (Execute as: *Me*, Who has access: *Anyone*).
+2. Open **Extensions → Apps Script**, copy `.clasp.json.example` to `.clasp.json`, fill in your script ID, and run `clasp push` (or paste all files from `src/` into the editor).
+3. Select `setupStep1_Init` in the editor toolbar and click **Run** (if the script is bound to the Sheet, no argument is needed; for standalone scripts, call `initializeGateway('YOUR_SPREADSHEET_ID')` and `installOnEditTrigger()`).
+   * Creates the 5 sheets (`Virtual_Events`, `Audit_Log`, `Access_Keys`, `System_Config`, `Archived_Events`), generates a 256-bit `VCG_KEY_PEPPER`, and installs the `onEdit` cache invalidation trigger.
 
-## API Quick Examples
+### Step 2: Pick Your Source Calendars
+* **Easy way**: Run `setupStep2_ListMyCalendars` in the Apps Script editor. It prints every Google Calendar your account can read along with a ready-to-copy JSON array. Paste that array into `System_Config` → `selected_calendar_ids`.
+* **Manual way (Google Calendar settings)**: Open Google Calendar → **Settings and sharing** → **Integrate calendar**. Use **Calendar ID** (e.g., `yourname@gmail.com` or `xxxx@group.calendar.google.com`) inside `selected_calendar_ids`:
+  * **Public URL** (`/embed?...`) → Do not use.
+  * **Public address in iCal format** (`/public/basic.ics`) → Do not use (requires making your calendar public).
+  * **Secret address in iCal format** (`/private-.../basic.ics`) → Only needed when pulling from **other platforms** (Outlook, iCloud, Fastmail) or calendars outside your Google account; paste those HTTPS URLs into `System_Config` → `external_ics_urls`.
+
+### Step 3: Deploy as a Web App
+1. Click **Deploy → New deployment → Web app**.
+2. Set **Execute as** to *Me* and **Who has access** to *Anyone*.
+3. Copy the permanent `/exec` URL (`https://script.google.com/macros/s/<DEPLOY_ID>/exec`) from **Manage deployments**.
+   * Do **not** copy the temporary `script.googleusercontent.com/macros/echo?...` URL from the browser address bar after opening it—that redirect link expires quickly.
+4. *(Optional)* Add Script Property `VCG_WEB_APP_URL` with that `/exec` URL so `SetupHelper` always prints the exact subscription link.
+
+### Step 4: Mint Keys & Subscribe
+
+Because the Web App is reachable by external tools, keys act as role-based access passes:
+
+| Key (`role`) | Prefix | Who uses it | What it can do |
+| :--- | :--- | :--- | :--- |
+| `readonly` | `vcg_ro_...` | Rainlendar, Apple/Google Calendar | Read-only `.ics` feed |
+| `contributor` | `vcg_ct_...` | AI Agents, automation scripts | Read and add/reschedule virtual events (source calendars stay untouched) |
+| `owner` | `vcg_ow_...` | You (Admin) | Full control: settings, key management, and deletes |
+
+Select `setupStep3_MintInitialKeys` in the Apps Script editor and click **Run**. Check the **Execution log**:
+1. It prints a **ready-to-paste `.ics` URL** (`<exec_url>?format=ics&key=vcg_ro_...`) for Rainlendar or your phone calendar.
+2. It prints your `contributor` and `owner` keys **once** (only hashes are stored in the Sheet; copy them right away).
+
+You can run `setupShowSubscriptionInfo` anytime later to inspect active key prefixes, windows, and the `.ics` URL format.
+
+## API Quick Examples (For AI Agents & Scripts)
+
+Humans do not need to send raw JSON by hand—these `POST` requests are for AI agents, MCP tools, or scripts like n8n (and humans will use the Phase 3 FullCalendar Web UI).
 
 **Subscribe to the `.ics` feed (Rainlendar / Apple Calendar):**
 

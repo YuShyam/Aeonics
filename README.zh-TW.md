@@ -49,7 +49,8 @@ Aeonics/
 │   ├── CalendarSourceService.js  # Google Calendar 與外部 HTTPS .ics 唯讀聚合
 │   ├── EventEngine.js            # 時間窗口、重複攔截、Overbooking、改期／直改引擎
 │   ├── IcsBuilder.js             # RFC 5545 .ics 產生器（STATUS:CANCELLED / 折行 / 跳脫）
-│   └── GatewayApi.js             # Web App 入口（doGet / doPost）
+│   ├── GatewayApi.js             # Web App 入口（doGet / doPost）
+│   └── SetupHelper.js            # 編輯器一鍵精靈（初始化、列出日曆 ID、產三組起始金鑰）
 ├── tests/
 │   ├── gasMock.js                # 本地 Node.js GAS 服務模擬層
 │   ├── phase1.test.js            # Phase 1 資料層與資安測試
@@ -59,18 +60,47 @@ Aeonics/
 └── .gitignore
 ```
 
-## Google Apps Script 初次部署步驟
+## 新手上路：4 步驟完成部署
 
-1. 建立一份新的 Google Sheet，複製網址列中的試算表 ID（`/d/<SPREADSHEET_ID>/edit`）。
-2. 將 `.clasp.json.example` 複製成 `.clasp.json` 並填入 Apps Script ID，執行 `clasp push`（或直接把 `src/` 裡的檔案貼進 Apps Script 編輯器）。
-3. 在編輯器執行一次 `initializeGateway('你的_SPREADSHEET_ID')`：
-   * 建立 `Virtual_Events`、`Audit_Log`、`Access_Keys`、`System_Config`、`Archived_Events` 五張工作表。
-   * 在 Script Properties 產生 256-bit `VCG_KEY_PEPPER`。
-4. 執行 `installOnEditTrigger()`，之後在試算表手動停用金鑰或改設定時會立刻清除快取。
-5. 執行 `createAccessKey('Owner_Main', 'owner', '2027-03-13T00:00:00Z', 'INIT')` 建立第一把管理員金鑰。**請馬上複製回傳的 `raw_key`**，試算表內只留雜湊，事後無法查詢明文。
-6. 部署為 **Web App**（執行身分選「我」，存取權限選「所有人」）。
+### 步驟 1：初始化試算表
+1. 建立一份新的 Google Sheet，複製網址列裡的試算表 ID（`/d/<SPREADSHEET_ID>/edit`）。
+2. 從試算表上方選單打開「擴充功能 → Apps Script」，將 `.clasp.json.example` 複製成 `.clasp.json` 並填入 Script ID 執行 `clasp push`（或直接把 `src/` 裡的檔案貼進編輯器）。
+3. 在編輯器上方選擇 `setupStep1_Init` 按下「執行」（若是從試算表開出來的綁定腳本，不用填參數；獨立腳本則請改呼叫 `initializeGateway('你的_SPREADSHEET_ID')` 與 `installOnEditTrigger()`）。
+   * 這一步會建好 5 張工作表、產生 256-bit `VCG_KEY_PEPPER`，並裝好 `onEdit` 觸發器。
 
-## API 呼叫範例
+### 步驟 2：設定你要聚合的 A / B 原始日曆
+* **懶人做法**：在編輯器執行 `setupStep2_ListMyCalendars`，執行記錄會把帳號裡所有可讀的 Google 日曆連同 JSON 陣列一起印出來，直接整行複製貼進試算表 `System_Config` 分頁的 `selected_calendar_ids` 即可。
+* **手動找 ID（對照 Google 日曆設定頁）**：在 Google Calendar 左側點日曆旁的「⋮ → 設定和共用」，拉到「整合日曆」區塊，只看 **日曆 ID**（格式為你的信箱或 `xxxx@group.calendar.google.com`）：
+  * **公開網址**（`/embed?...`）→ 不要用。
+  * **公開網址 ics**（`/public/basic.ics`）→ 不要用（必須把日曆公開才讀得到）。
+  * **非公開網址 ics**（`/private-.../basic.ics`）→ 只有要聚合「非本帳號日曆」或 Outlook、iCloud、Fastmail 等跨平台行事曆時才需要，貼進 `System_Config` 分頁的 `external_ics_urls`。
+
+### 步驟 3：部署成 Web App
+1. 點右上角「部署 → 新增部署作業 → 網頁應用程式」。
+2. 執行身分選「我」，存取權限選「所有人」。
+3. 從「部署 → 管理部署作業」複製永久網址（`https://script.google.com/macros/s/<DEPLOY_ID>/exec`）。
+   * 注意：不要在瀏覽器點開後去複製網址列的 `script.googleusercontent.com/macros/echo?...`，那是會過期的暫時轉導網址。
+4. （選用）到「專案設定 → 指令碼屬性」新增 `VCG_WEB_APP_URL` 並貼入該 `/exec` 網址，之後精靈就會自動組出完整訂閱連結。
+
+### 步驟 4：產出三種金鑰並取得 `.ics` 訂閱網址
+
+因為 Web App 對外開放，金鑰就是用來區分「誰能看、誰能改」的門禁卡：
+
+| 金鑰角色（`role`） | 前綴 | 給誰用 | 權限範圍 |
+| :--- | :--- | :--- | :--- |
+| `readonly` | `vcg_ro_...` | Rainlendar、手機日曆 | 只能訂閱 `.ics` 唯讀檢視 |
+| `contributor` | `vcg_ct_...` | AI Agent、自動化腳本 | 讀取混合行程，並在時間窗口內新增或改期虛擬行程 |
+| `owner` | `vcg_ow_...` | 你自己（管理員） | 全部權限：改設定、發／撤銷金鑰與刪除 |
+
+在 Apps Script 編輯器選擇 `setupStep3_MintInitialKeys` 按下「執行」，打開下方的「執行記錄」：
+1. 第一段就是 **可以直接整行複製貼進 Rainlendar / 手機行事曆的 `.ics` 訂閱網址**（`<exec_url>?format=ics&key=vcg_ro_...`）。
+2. 第二、三段會印出 `contributor` 與 `owner` 金鑰。**明文只顯示這一次**（試算表只存雜湊），請立刻複製保存。
+
+之後隨時可執行 `setupShowSubscriptionInfo` 查看目前啟用中的金鑰前綴、時間窗口與 `.ics` 格式。
+
+## API 呼叫範例（給 AI Agent 與自動化腳本）
+
+人類日常不需要自己手打 JSON——底下的 `POST` 範例是給 Claude、GPT、n8n 或其他腳本呼叫用的（人直接操作日曆會走 Phase 3 的 FullCalendar 網頁介面）。
 
 **訂閱 `.ics`（Rainlendar / 手機原生行事曆）：**
 
