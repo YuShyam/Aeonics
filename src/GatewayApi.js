@@ -51,7 +51,11 @@ function getAggregatedCalendarView(forceRefresh) {
 
   return {
     events: combined,
-    window_days: config.window_days,
+    read_past_days: config.read_past_days,
+    read_future_days: config.read_future_days,
+    write_past_days: config.write_past_days,
+    write_future_days: config.write_future_days,
+    mutation_mode: config.mutation_mode,
     timezone: config.timezone,
     window_start: sourceRes.window_start,
     window_end: sourceRes.window_end,
@@ -93,7 +97,11 @@ function doGet(e) {
       return jsonOutput_(
         buildApiEnvelope(true, 200, {
           role: auth.role,
-          window_days: view.window_days,
+          read_past_days: view.read_past_days,
+          read_future_days: view.read_future_days,
+          write_past_days: view.write_past_days,
+          write_future_days: view.write_future_days,
+          mutation_mode: view.mutation_mode,
           timezone: view.timezone,
           window_start: view.window_start,
           window_end: view.window_end,
@@ -103,10 +111,10 @@ function doGet(e) {
       );
     }
 
-    // 預設未指定 format：Phase 3 將回傳 FullCalendar Web UI（目前回傳健康狀態提示）
+    // 預設未指定 format：Phase 3 將回傳 FullCalendar Web UI（目前回傳服務狀態）
     return jsonOutput_(
       buildApiEnvelope(true, 200, {
-        service: 'Aeonics Controlled Virtual Calendar Gateway',
+        service: 'Aeonics — The Safe Calendar Sandbox & ICS Engine for AI',
         phase: 'Phase 2 (API & ICS Gateway Ready; Phase 3 Web UI Coming Soon)',
         endpoints: {
           ics_feed: 'GET ?format=ics&key=<readonly_key>',
@@ -177,7 +185,11 @@ function doPost(e) {
         return jsonOutput_(
           buildApiEnvelope(true, 200, {
             role: auth.role,
-            window_days: view.window_days,
+            read_past_days: view.read_past_days,
+            read_future_days: view.read_future_days,
+            write_past_days: view.write_past_days,
+            write_future_days: view.write_future_days,
+            mutation_mode: view.mutation_mode,
             timezone: view.timezone,
             events: view.events,
             source_errors: view.source_errors,
@@ -198,9 +210,14 @@ function doPost(e) {
       }
 
       case 'delete_event': {
-        const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'API');
+        const config = getSystemConfig(false);
+        const requiredRole =
+          config.mutation_mode === MUTATION_MODES.DIRECT_WRITE
+            ? ROLES.CONTRIBUTOR
+            : ROLES.OWNER;
+        const auth = verifyAccessKey(rawKey, requiredRole, 'API');
         if (!auth.ok) return jsonOutput_(auth);
-        return jsonOutput_(deleteVirtualEvent(payload.event_id, auth.key_name));
+        return jsonOutput_(deleteVirtualEvent(payload.event_id, auth.key_name, auth.role));
       }
 
       case 'get_config': {

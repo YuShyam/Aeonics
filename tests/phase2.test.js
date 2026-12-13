@@ -32,19 +32,19 @@ describe('Phase 2: 防呆寫入引擎、跨平台唯讀聚合、ICS 與 JSON API
     readonlyKey = api.createAccessKey('Rainlendar', 'readonly', '', 'INIT').key.raw_key;
   });
 
-  it('時間窗口校驗：過去時間與超過 window_days 應回傳 RANGE_REJECTED 並記稽核', () => {
+  it('四象限時間窗口：預設拒寫過去與超窗；開啟 write_past_days 與盲約（讀 7 寫 30）後放行', () => {
     const pastRes = api.createVirtualEvent(
       {
         title: '過去會議',
-        start_iso: hoursFromNow(-2),
-        end_iso: hoursFromNow(-1),
+        start_iso: hoursFromNow(-24),
+        end_iso: hoursFromNow(-23),
       },
       'AI_Agent'
     );
     assert.equal(pastRes.ok, false);
     assert.equal(pastRes.error, 'RANGE_REJECTED');
 
-    // 預設 window_days = 14，建立 20 天後的事件應被拒
+    // 預設 write_future_days = 14，建立 20 天後的事件應被拒
     const farRes = api.createVirtualEvent(
       {
         title: '太遠的會議',
@@ -55,6 +55,38 @@ describe('Phase 2: 防呆寫入引擎、跨平台唯讀聚合、ICS 與 JSON API
     );
     assert.equal(farRes.ok, false);
     assert.equal(farRes.error, 'RANGE_REJECTED');
+
+    // 開放補登過去 7 天 ＋ 盲約（讀 7 天、寫 30 天）
+    const cfgRes = api.updateSystemConfig(
+      {
+        read_future_days: 7,
+        write_past_days: 7,
+        write_future_days: 30,
+      },
+      'Owner_Main'
+    );
+    assert.equal(cfgRes.ok, true);
+    assert.equal(cfgRes.warnings.length, 1);
+
+    const pastAllowed = api.createVirtualEvent(
+      {
+        title: '補登三天前工時',
+        start_iso: hoursFromNow(-3 * 24),
+        end_iso: hoursFromNow(-3 * 24 + 1),
+      },
+      'AI_Agent'
+    );
+    assert.equal(pastAllowed.ok, true);
+
+    const blindAllowed = api.createVirtualEvent(
+      {
+        title: '20 天後盲約預約',
+        start_iso: hoursFromNow(20 * 24),
+        end_iso: hoursFromNow(20 * 24 + 1),
+      },
+      'AI_Agent'
+    );
+    assert.equal(blindAllowed.ok, true);
   });
 
   it('情境 A（去重攔截）與情境 B（同時段不同標題 Overbooking 允許）', () => {
@@ -298,5 +330,62 @@ describe('Phase 2: 防呆寫入引擎、跨平台唯讀聚合、ICS 與 JSON API
     });
     assert.equal(owDel.ok, true);
     assert.equal(owDel.deleted, true);
+  });
+
+  it('direct_write 模式應允許原地修改與協作者直刪，同時維持原始日曆絕對唯讀', () => {
+    api.updateSystemConfig({ mutation_mode: 'direct_write' }, 'Owner_Main');
+
+    const postJson = (bodyObj) =>
+      JSON.parse(
+        api.doPost({ postData: { contents: JSON.stringify(bodyObj) } }).getContent()
+      );
+
+    const created = postJson({
+      key: contribKey,
+      action: 'create_event',
+      payload: {
+        title: '直改測試會議',
+        start_iso: hoursFromNow(10),
+        end_iso: hoursFromNow(11),
+      },
+    });
+    assert.equal(created.ok, true);
+    const id = created.event.event_id;
+
+    // 原地更新：不產生 [已取消] 舊列
+    const updated = postJson({
+      key: contribKey,
+      action: 'reschedule_event',
+      payload: {
+        event_id: id,
+        title: '直改測試會議（已更新）',
+        start_iso: hoursFromNow(12),
+        end_iso: hoursFromNow(13),
+      },
+    });
+    assert.equal(updated.ok, true);
+    assert.equal(updated.mode, 'direct_write');
+    assert.equal(updated.event.event_id, id);
+    assert.equal(updated.event.title, '直改測試會議（已更新）');
+    assert.equal(api.listActiveVirtualEvents(true).length, 1);
+
+    // direct_write 下 contributor 可直接刪除虛擬行程
+    const ctDel = postJson({
+      key: contribKey,
+      action: 'delete_event',
+      payload: { event_id: id },
+    });
+    assert.equal(ctDel.ok, true);
+    assert.equal(ctDel.deleted, true);
+    assert.equal(api.listActiveVirtualEvents(true).length, 0);
+
+    // 但原始來源事件依然絕對唯讀（403）
+    const srcDel = postJson({
+      key: contribKey,
+      action: 'delete_event',
+      payload: { event_id: 'src_google_evt_001' },
+    });
+    assert.equal(srcDel.ok, false);
+    assert.equal(srcDel.status, 403);
   });
 });

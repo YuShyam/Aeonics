@@ -32,7 +32,7 @@ describe('Phase 1: 資料層、設定、稽核與高強度金鑰驗證', () => {
     assert.equal(env.propsStore.get(api.SCRIPT_PROP_KEYS.KEY_PEPPER), pepper);
   });
 
-  it('ConfigService 應強制白名單驗證與天數硬上限（1~90 天）', () => {
+  it('ConfigService 應強制白名單驗證、四象限窗口（含 "all"）、修改模式與警示訊息', () => {
     api.initializeGateway('mock-spreadsheet-id-001');
 
     // 非法設定鍵應被拒
@@ -40,10 +40,18 @@ describe('Phase 1: 資料層、設定、稽核與高強度金鑰驗證', () => {
     assert.equal(badKey.ok, false);
     assert.equal(badKey.status, 400);
 
-    // 超過 90 天應被拒
-    const overLimit = api.updateSystemConfig({ window_days: 91 }, 'Owner_Test');
+    // 超過 365 天（且非 -1/all）應被拒
+    const overLimit = api.updateSystemConfig({ write_future_days: 366 }, 'Owner_Test');
     assert.equal(overLimit.ok, false);
     assert.equal(overLimit.status, 400);
+
+    // 未來天數不得為 0
+    const zeroFuture = api.updateSystemConfig({ read_future_days: 0 }, 'Owner_Test');
+    assert.equal(zeroFuture.ok, false);
+
+    // 非法 mutation_mode 應被拒
+    const badMode = api.updateSystemConfig({ mutation_mode: 'invalid_mode' }, 'Owner_Test');
+    assert.equal(badMode.ok, false);
 
     // audit_keep_rows >= audit_max_rows 應被拒
     const badAudit = api.updateSystemConfig(
@@ -52,23 +60,35 @@ describe('Phase 1: 資料層、設定、稽核與高強度金鑰驗證', () => {
     );
     assert.equal(badAudit.ok, false);
 
-    // 合法更新應同步落盤 Sheet 並寫入 Audit_Log
+    // 合法更新：盲約（讀 7 天、寫 30 天）、補登過去 7 天、讀取全部過去（all -> -1）
     const okRes = api.updateSystemConfig(
       {
         selected_calendar_ids: ['cal_a@group.calendar.google.com', 'cal_b@gmail.com'],
-        window_days: 30,
+        read_past_days: 'all',
+        read_future_days: 7,
+        write_past_days: 7,
+        write_future_days: 30,
+        mutation_mode: 'direct_write',
       },
       'Owner_Test'
     );
     assert.equal(okRes.ok, true);
-    assert.equal(okRes.config.window_days, 30);
+    assert.equal(okRes.config.read_past_days, -1);
+    assert.equal(okRes.config.read_future_days, 7);
+    assert.equal(okRes.config.write_past_days, 7);
+    assert.equal(okRes.config.write_future_days, 30);
+    assert.equal(okRes.config.mutation_mode, 'direct_write');
     assert.deepEqual(okRes.config.selected_calendar_ids, [
       'cal_a@group.calendar.google.com',
       'cal_b@gmail.com',
     ]);
+    // 應同時觸發長天數/all 警告與盲約警告
+    assert.equal(okRes.warnings.length, 2);
 
     const reloaded = api.getSystemConfig(true);
-    assert.equal(reloaded.window_days, 30);
+    assert.equal(reloaded.read_past_days, -1);
+    assert.equal(reloaded.write_future_days, 30);
+    assert.equal(reloaded.mutation_mode, 'direct_write');
 
     const auditSheet = env.spreadsheet.getSheetByName(api.SHEET_NAMES.AUDIT_LOG);
     assert.equal(auditSheet.getLastRow(), 2); // 表頭 + 1 筆 CONFIG_UPDATED

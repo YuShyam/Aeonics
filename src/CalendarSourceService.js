@@ -155,8 +155,11 @@ function parseExternalIcsEvents(icsText, windowStart, windowEnd, sourceLabel) {
  */
 function fetchReadOnlySourceEvents(forceRefresh) {
   const config = getSystemConfig(false);
-  const now = new Date();
-  const windowEnd = new Date(now.getTime() + config.window_days * 24 * 60 * 60 * 1000);
+  const nowMs = Date.now();
+  const pastMs = resolveEffectiveDays(config.read_past_days) * 24 * 60 * 60 * 1000;
+  const futureMs = resolveEffectiveDays(config.read_future_days) * 24 * 60 * 60 * 1000;
+  const windowStart = new Date(nowMs - pastMs);
+  const windowEnd = new Date(nowMs + futureMs);
 
   if (!forceRefresh) {
     const cached = cacheGetJson(CACHE_KEYS.CAL_SOURCE);
@@ -182,7 +185,7 @@ function fetchReadOnlySourceEvents(forceRefresh) {
         continue;
       }
       const calName = cal.getName() || calId;
-      const gEvents = cal.getEvents(now, windowEnd);
+      const gEvents = cal.getEvents(windowStart, windowEnd);
 
       for (let j = 0; j < gEvents.length; j++) {
         const ev = gEvents[j];
@@ -227,7 +230,7 @@ function fetchReadOnlySourceEvents(forceRefresh) {
       }
       const parsed = parseExternalIcsEvents(
         resp.getContentText('UTF-8'),
-        now,
+        windowStart,
         windowEnd,
         'External_' + (i + 1)
       );
@@ -242,7 +245,7 @@ function fetchReadOnlySourceEvents(forceRefresh) {
 
   const payload = {
     events: aggregated,
-    window_start: now.toISOString(),
+    window_start: windowStart.toISOString(),
     window_end: windowEnd.toISOString(),
     errors: errors,
   };

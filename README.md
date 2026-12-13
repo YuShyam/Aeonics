@@ -1,82 +1,131 @@
-# Aeonics
+# Aeonics — The Safe Calendar Sandbox & ICS Engine for AI | 零伺服器、防誤刪的 AI 安全日曆中樞
 
-> **Controlled Virtual Calendar Gateway** — 基於 Google Apps Script（GAS）與 Google Sheets 的受控虛擬日曆中介閘道，為 AI Agent 與外部工具提供「原始日曆唯讀隔離、時間窗口限制、Append-Only 防覆蓋版本鏈、完整稽核日誌」與人機雙動線介面。
+**English** | [繁體中文](README.zh-TW.md)
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-完整系統規格請參閱：[SPEC_v2.1.md](docs/SPEC_v2.1.md)。
+Aeonics sits between your real calendars and external tools or AI agents. It runs on Google Apps Script (GAS) and Google Sheets, so you do not need to rent a server or set up a cloud database.
 
-## 核心特色
-* **平台級唯讀隔離 & 跨平台聚合**：Google Calendar 透過 `calendar.readonly` OAuth Scope 鎖死唯讀；並支援設定外部 HTTPS `.ics` 訂閱源（Outlook / iCloud / Fastmail 等，內建 SSRF 防護），零 OAuth 審查即可跨平台唯讀聚合。
-* **Append-Only + Tombstone**：外部寫入不可原地覆蓋或實體抹除；調整行程時原子化作廢舊筆（`[已取消]`）並建立帶 `parent_event_id` 的新事件。
-* **時間窗口與防呆引擎**：強制限制可讀寫天數（上限 90 天）、自動攔截重複請求、允許同時段 Overbooking。
-* **高強度金鑰驗證**：256-bit 隨機金鑰、HMAC-SHA-512 + Script Properties Pepper（Fail-Closed）、固定時間比對、`onEdit` 即時撤銷與 429 速率保護。
-* **人機雙動線一體化**：人類使用 FullCalendar Web UI 控制台，桌面/手機日曆工具訂閱唯讀 `.ics`，AI Agent 呼叫統一 JSON API。
+Full architecture and data specs are in [docs/SPEC.md](docs/SPEC.md).
 
-## 目前進度：Phase 1 + Phase 2 已完成（可立即部署使用 API 與 `.ics` 訂閱）
+## Why Aeonics Exists
+
+Giving an AI agent direct OAuth access to Google Calendar opens your entire calendar history and lets the agent edit or wipe existing events. Aeonics puts a sandbox in front of it:
+
+* **Source calendars stay read-only.** `appsscript.json` requests `calendar.readonly`. Even if someone shares a calendar with full edit rights, Google blocks any write back to your original Google calendars. You can also aggregate external HTTPS `.ics` feeds from Outlook, iCloud, or Fastmail (with SSRF checks).
+* **Four independent time windows.** You decide separately how far back or ahead callers can read and write: `read_past_days`, `read_future_days`, `write_past_days`, and `write_future_days`. Each accepts `0` (for past), `7`, `14`, `30`, `60`, `90`, `365`, or `"all"` (`-1`, capped at 1095 days to avoid GAS timeouts).
+* **Switchable edit mode.**
+  * `append_tombstone` (default): Edits never overwrite history. Rescheduling marks the old event `[已取消]` (`STATUS:CANCELLED` in `.ics`, `#9E9E9E` in Web UI) and appends a new row linked via `parent_event_id`. Only `owner` keys can delete.
+  * `direct_write`: Contributors can update or delete virtual events directly when you prefer a clean calendar without cancelled entries.
+* **Key security without slow hashes.** Keys are 256-bit random strings stored as HMAC-SHA-512 hashes with a Script Properties pepper, verified in constant time, rate-limited on repeated failures, and invalidated immediately on Sheet edits.
+
+## Who Uses What
+
+| Client | Protocol | Access | Status |
+| :--- | :--- | :--- | :--- |
+| **Calendar apps** (Rainlendar, Apple Calendar, Google Calendar) | `GET ?format=ics` | Read-only `.ics` feed (RFC 5545 restricts `.ics` subscriptions to one-way `GET`) | Ready (Phase 2) |
+| **AI Agents & scripts** (Claude, GPT, Gemini, n8n, MCP) | `POST` JSON API | Read and write virtual events within configured windows | Ready (Phase 2) |
+| **Humans** | Web UI (`HtmlService`) | FullCalendar v6 view to inspect, drag-to-reschedule, and manage keys/settings | Planned (Phase 3) |
+
+> Note on Google Calendar `.ics` subscriptions: Google refreshes external `.ics` URLs slowly (often every 12–24 hours). Rainlendar lets you poll every 15 minutes. For instant human checks and edits, use the Phase 3 Web UI—or the planned secondary-calendar mirror in our roadmap.
+
+## Project Structure
 
 ```text
 Aeonics/
 ├── .github/
-│   └── FUNDING.yml               # GitHub Sponsors / Ko-fi 贊助設定
+│   └── FUNDING.yml               # GitHub Sponsors / Ko-fi config
 ├── docs/
-│   └── SPEC_v2.1.md              # 定稿系統規劃說明書
-├── src/                          # GAS 原始碼（可直接 clasp push）
-│   ├── appsscript.json           # 最小權限 OAuth（calendar.readonly）
-│   ├── Constants.js              # 表名、欄位、角色、快取上限、公式注入消毒
-│   ├── CacheHelper.js            # CacheService JSON 封裝與 95KB 容量防護
-│   ├── LockHelper.js             # LockService 原子鎖定封裝
-│   ├── StorageInit.js            # 5 張工作表初始化、Pepper 建立、onEdit 觸發器
-│   ├── ConfigService.js          # System_Config 讀寫、白名單與外部 ICS SSRF 驗證
-│   ├── AuditService.js           # Audit_Log 同步落盤與敏感資訊去敏
-│   ├── AuthService.js            # >=256-bit 金鑰、HMAC-SHA-512 + Pepper、固定時間比對
-│   ├── CalendarSourceService.js  # Google Calendar + 外部 HTTPS .ics 跨平台唯讀聚合
-│   ├── EventEngine.js            # 核心防呆引擎（時間窗口、去重、Overbooking、原子改期、Owner 刪除）
-│   ├── IcsBuilder.js             # 標準 RFC 5545 .ics 產生器（STATUS:CANCELLED / 折行 / 跳脫）
-│   └── GatewayApi.js             # Web App 入口（doGet .ics/json + doPost AI Agent API）
+│   └── SPEC.md                   # System architecture and field spec
+├── src/                          # GAS source (push with clasp)
+│   ├── appsscript.json           # Locks OAuth scope to calendar.readonly
+│   ├── Constants.js              # Sheet headers, roles, windows, formula sanitization
+│   ├── CacheHelper.js            # CacheService JSON wrapper (95 KB limit guard)
+│   ├── LockHelper.js             # ScriptLock wrapper
+│   ├── StorageInit.js            # Creates 5 sheets, generates pepper, installs onEdit trigger
+│   ├── ConfigService.js          # System_Config read/write, window & SSRF validation
+│   ├── AuditService.js           # Synchronous Audit_Log writer with key redaction
+│   ├── AuthService.js            # 256-bit key gen, HMAC-SHA-512, constant-time verify
+│   ├── CalendarSourceService.js  # Google Calendar + HTTPS .ics read-only aggregation
+│   ├── EventEngine.js            # Window guard, dedup, overbooking, tombstone/direct edit
+│   ├── IcsBuilder.js             # RFC 5545 .ics builder (CANCELLED status, folding, escaping)
+│   └── GatewayApi.js             # Web App entry points (doGet / doPost)
 ├── tests/
-│   ├── gasMock.js                # 本地 GAS 服務模擬層
-│   ├── phase1.test.js            # Phase 1 資料層與資安測試
-│   └── phase2.test.js            # Phase 2 防呆引擎、跨平台聚合、ICS 與 API 測試
+│   ├── gasMock.js                # Local Node.js mock for GAS services
+│   ├── phase1.test.js            # Storage, config, audit, and auth tests
+│   └── phase2.test.js            # Engine, aggregation, ICS, and RBAC API tests
 ├── LICENSE                       # GNU AGPL-3.0
 ├── .clasp.json.example
 └── .gitignore
 ```
 
-## 快速呼叫範例（AI Agent / 訂閱工具）
-* **`.ics` 日曆訂閱（Rainlendar / 手機日曆）**：
-  `GET https://script.google.com/macros/s/<DEPLOY_ID>/exec?format=ics&key=<readonly_key>`
-* **AI Agent 建立行程（POST JSON Body）**：
-  ```json
-  {
-    "key": "vcg_ct_...",
-    "action": "create_event",
-    "payload": {
-      "title": "與設計師同步",
-      "start_iso": "2026-12-15T14:00:00+08:00",
-      "end_iso": "2026-12-15T15:00:00+08:00"
-    }
+## Setup (Google Apps Script)
+
+1. Create a blank Google Sheet and copy its ID from the URL (`/d/<SPREADSHEET_ID>/edit`).
+2. Copy `.clasp.json.example` to `.clasp.json`, fill in your Apps Script project ID, and run `clasp push` (or copy the files from `src/` into the Apps Script editor).
+3. Run `initializeGateway('YOUR_SPREADSHEET_ID')` once in the Apps Script editor:
+   * Creates `Virtual_Events`, `Audit_Log`, `Access_Keys`, `System_Config`, and `Archived_Events`.
+   * Generates a 256-bit `VCG_KEY_PEPPER` inside Script Properties.
+4. Run `installOnEditTrigger()` so editing `Access_Keys` or `System_Config` in the Sheet clears the cache immediately.
+5. Run `createAccessKey('Owner_Main', 'owner', '2027-03-13T00:00:00Z', 'INIT')` to mint your first owner key. Copy `raw_key` right away—only its hash is stored.
+6. Deploy as a **Web App** (Execute as: *Me*, Who has access: *Anyone*).
+
+## API Quick Examples
+
+**Subscribe to the `.ics` feed (Rainlendar / Apple Calendar):**
+
+```text
+GET https://script.google.com/macros/s/<DEPLOY_ID>/exec?format=ics&key=<readonly_key>
+```
+
+**Create an event from an AI Agent (`POST` JSON body):**
+
+```json
+{
+  "key": "vcg_ct_...",
+  "action": "create_event",
+  "payload": {
+    "title": "Design Sync",
+    "start_iso": "2026-12-15T14:00:00+08:00",
+    "end_iso": "2026-12-15T15:00:00+08:00"
   }
-  ```
-* **AI Agent 調整行程（自動作廢舊筆 `[已取消]` ＋ 建新筆）**：
-  `"action": "reschedule_event"`，於 `payload` 傳入既有 `event_id` 與新時間。
+}
+```
 
-## Google Apps Script 首次初始化步驟
-1. 建立一份新的 Google Sheet，複製其試算表 ID（網址 `/d/<SPREADSHEET_ID>/edit`）。
-2. 將 `.clasp.json.example` 複製為 `.clasp.json` 並填入你的 Apps Script ID，執行 `clasp push`（或手動將 `src/` 內檔案貼入 Apps Script 編輯器）。
-3. 在 Apps Script 編輯器中執行 `initializeGateway('你的_SPREADSHEET_ID')`：
-   - 自動建立 5 張工作表與凍結表頭。
-   - 自動於 Script Properties 產生 256-bit `VCG_KEY_PEPPER`。
-4. 執行 `installOnEditTrigger()`：安裝 `onGatewaySheetEdit` 觸發器，確保在 Sheet 手動停用 Key 或修改設定時立刻清除快取。
-5. 執行 `createAccessKey('Owner_Main', 'owner', '2027-03-13T00:00:00Z', 'INIT')` 建立第一把管理員金鑰，**請立即複製回傳的 `raw_key`**（系統僅存雜湊，之後無法再查詢明文）。
+**Reschedule an event (`append_tombstone` or `direct_write` depending on config):**
 
-## 本地執行單元測試
-本專案使用 Node.js 內建 `node --test`（零外部套件依賴）：
+```json
+{
+  "key": "vcg_ct_...",
+  "action": "reschedule_event",
+  "payload": {
+    "event_id": "vevt_20261213_ab12cd34",
+    "start_iso": "2026-12-16T10:00:00+08:00",
+    "end_iso": "2026-12-16T11:00:00+08:00"
+  }
+}
+```
+
+> Note: GAS `ContentService` always returns HTTP `200`, and redirects once (`302`). Have your HTTP client follow redirects (e.g., `curl -L`) and read `ok` and `status` inside the JSON response body.
+
+## Local Tests
+
+Requires Node.js (uses built-in `node:test`, zero npm dependencies):
+
 ```powershell
 node --test tests/phase1.test.js tests/phase2.test.js
 ```
 
-## 贊助與授權（Sponsor & Licensing）
-* **開源授權**：本專案採用 **GNU AGPL-3.0** 授權；個人與開發者自部署完全免費。
-* **商業授權**：若需要閉源整合或企業託管授權（Dual Licensing），歡迎透過 GitHub 聯絡作者。
-* **請我喝杯咖啡**：如果 **Aeonics** 幫你安全隔離了 AI 排程並省下時間，歡迎點擊頁面右上角的 **♡ Sponsor** 支持持續開發！
+## Roadmap
+
+* [x] **Phase 1**: Sheet schema, `System_Config`, synchronous `Audit_Log`, HMAC-SHA-512 + Pepper auth, `onEdit` cache invalidation.
+* [x] **Phase 2**: 4-quadrant time windows, switchable tombstone/direct mode, cross-platform read-only aggregation, `.ics` export, JSON API.
+* [ ] **Phase 3**: FullCalendar v6 Web UI with optimistic updates, drag-to-reschedule, and Owner settings panel.
+* [ ] **Phase 4**: Daily archiving trigger, `Audit_Log` row-count rotation, and concurrency/edge-case hardening.
+* [ ] **Optional Advanced Mode**: One-way mirror of `Virtual_Events` into a dedicated secondary Google Calendar (e.g., `Aeonics_Sandbox`) for instant mobile sync without touching primary calendars; plus optional CalDAV support for self-hosted OCI deployments.
+
+## License & Support
+
+* **License**: [GNU AGPL-3.0](LICENSE) — free to self-host and modify. If you offer a modified version as a hosted network service, you must release your changes under AGPL-3.0.
+* **Commercial Licensing**: Need closed-source integration or a commercial license? Reach out on GitHub.
+* **Support**: If Aeonics keeps your calendars safe from stray AI edits, feel free to use the **Sponsor** button at the top of the repository.

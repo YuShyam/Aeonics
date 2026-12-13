@@ -6,6 +6,63 @@
 /** @const {RegExp} 合法 IANA 時區格式檢核 */
 const TIMEZONE_PATTERN_ = /^[A-Za-z0-9_+\-/]{2,64}$/;
 
+/** @const {Set<string>} 四象限天數設定鍵名 */
+const WINDOW_CONFIG_KEYS_ = new Set([
+  'read_past_days',
+  'read_future_days',
+  'write_past_days',
+  'write_future_days',
+]);
+
+/**
+ * 解析並驗證天數窗口輸入（支援 0/1~365 整數、-1 或 "all"）。
+ *
+ * @param {*} val 輸入值
+ * @param {boolean} allowZero 是否允許 0（過去窗口允許 0，未來窗口至少 1）
+ * @returns {{valid: boolean, value?: number, error?: string}} 解析結果
+ */
+function parseWindowDaysInput_(val, allowZero) {
+  const trimmed = String(val === null || val === undefined ? '' : val).trim().toLowerCase();
+  if (
+    val === CONFIG_BOUNDS.ALL_WINDOW_VALUE ||
+    trimmed === String(CONFIG_BOUNDS.ALL_WINDOW_VALUE) ||
+    trimmed === 'all'
+  ) {
+    return { valid: true, value: CONFIG_BOUNDS.ALL_WINDOW_VALUE };
+  }
+  const num = Number(val);
+  const minVal = allowZero ? CONFIG_BOUNDS.MIN_PAST_DAYS : CONFIG_BOUNDS.MIN_FUTURE_DAYS;
+  if (!Number.isInteger(num) || num < minVal || num > CONFIG_BOUNDS.MAX_EXPLICIT_DAYS) {
+    return {
+      valid: false,
+      error:
+        '天數必須為 ' +
+        minVal +
+        ' 至 ' +
+        CONFIG_BOUNDS.MAX_EXPLICIT_DAYS +
+        ' 的整數，或填 "all"（-1）。',
+    };
+  }
+  return { valid: true, value: num };
+}
+
+/**
+ * 將設定中的天數值（含 -1 / "all"）換算為實際套用的技術安全天數。
+ *
+ * @param {number} daysValue 設定值
+ * @returns {number} 實際天數上限
+ */
+function resolveEffectiveDays(daysValue) {
+  if (daysValue === CONFIG_BOUNDS.ALL_WINDOW_VALUE) {
+    return CONFIG_BOUNDS.ALL_WINDOW_TECH_CAP_DAYS;
+  }
+  const num = Number(daysValue);
+  if (!Number.isFinite(num) || num < 0) {
+    return 0;
+  }
+  return Math.min(CONFIG_BOUNDS.ALL_WINDOW_TECH_CAP_DAYS, Math.floor(num));
+}
+
 /**
  * 驗證外部 .ics 訂閱網址是否安全（僅允許 HTTPS，阻擋 SSRF 內網與本機位址）。
  *
@@ -103,24 +160,22 @@ function validateConfigPatch(patch, currentConfig) {
         }
       }
       sanitized[key] = dedupedUrls;
-    } else if (key === 'window_days') {
-      const num = Number(val);
-      if (
-        !Number.isInteger(num) ||
-        num < CONFIG_BOUNDS.MIN_WINDOW_DAYS ||
-        num > CONFIG_BOUNDS.MAX_WINDOW_DAYS
-      ) {
+    } else if (WINDOW_CONFIG_KEYS_.has(key)) {
+      const allowZero = key === 'read_past_days' || key === 'write_past_days';
+      const parsed = parseWindowDaysInput_(val, allowZero);
+      if (!parsed.valid) {
+        return { valid: false, error: key + ' 格式錯誤：' + parsed.error };
+      }
+      sanitized[key] = parsed.value;
+    } else if (key === 'mutation_mode') {
+      const mode = typeof val === 'string' ? val.trim().toLowerCase() : '';
+      if (mode !== MUTATION_MODES.APPEND_TOMBSTONE && mode !== MUTATION_MODES.DIRECT_WRITE) {
         return {
           valid: false,
-          error:
-            'window_days 必須為 ' +
-            CONFIG_BOUNDS.MIN_WINDOW_DAYS +
-            ' 至 ' +
-            CONFIG_BOUNDS.MAX_WINDOW_DAYS +
-            ' 之間的整數。',
+          error: 'mutation_mode 必須為 append_tombstone 或 direct_write。',
         };
       }
-      sanitized[key] = num;
+      sanitized[key] = mode;
     } else if (key === 'timezone') {
       if (typeof val !== 'string' || !TIMEZONE_PATTERN_.test(val.trim())) {
         return { valid: false, error: 'timezone 格式不合法（例：Asia/Taipei）。' };
@@ -186,9 +241,22 @@ function parseConfigValue_(key, rawValue) {
     }
   }
 
-  if (key === 'window_days' || key === 'audit_max_rows' || key === 'audit_keep_rows') {
+  if (WINDOW_CONFIG_KEYS_.has(key)) {
+    const allowZero = key === 'read_past_days' || key === 'write_past_days';
+    const parsed = parseWindowDaysInput_(rawValue, allowZero);
+    return parsed.valid ? parsed.value : DEFAULT_CONFIG[key];
+  }
+
+  if (key === 'audit_max_rows' || key === 'audit_keep_rows') {
     const num = Number(rawValue);
     return Number.isFinite(num) ? Math.floor(num) : DEFAULT_CONFIG[key];
+  }
+
+  if (key === 'mutation_mode') {
+    const mode = String(rawValue || '').trim().toLowerCase();
+    return mode === MUTATION_MODES.DIRECT_WRITE
+      ? MUTATION_MODES.DIRECT_WRITE
+      : MUTATION_MODES.APPEND_TOMBSTONE;
   }
 
   return String(rawValue || DEFAULT_CONFIG[key] || '').trim();
@@ -217,7 +285,11 @@ function getSystemConfig(forceRefresh) {
   const config = {
     selected_calendar_ids: DEFAULT_CONFIG.selected_calendar_ids.slice(),
     external_ics_urls: DEFAULT_CONFIG.external_ics_urls.slice(),
-    window_days: DEFAULT_CONFIG.window_days,
+    read_past_days: DEFAULT_CONFIG.read_past_days,
+    read_future_days: DEFAULT_CONFIG.read_future_days,
+    write_past_days: DEFAULT_CONFIG.write_past_days,
+    write_future_days: DEFAULT_CONFIG.write_future_days,
+    mutation_mode: DEFAULT_CONFIG.mutation_mode,
     timezone: DEFAULT_CONFIG.timezone,
     audit_max_rows: DEFAULT_CONFIG.audit_max_rows,
     audit_keep_rows: DEFAULT_CONFIG.audit_keep_rows,
@@ -234,11 +306,16 @@ function getSystemConfig(forceRefresh) {
     }
   }
 
-  // 防呆夾限：即使管理者手動在 Sheet 填入超標值，執行期仍強制套用硬上限
-  config.window_days = Math.max(
-    CONFIG_BOUNDS.MIN_WINDOW_DAYS,
-    Math.min(CONFIG_BOUNDS.MAX_WINDOW_DAYS, config.window_days)
-  );
+  // 防呆夾限：保留 -1（全部），其餘限制在安全邊界內
+  const windowKeys = ['read_past_days', 'read_future_days', 'write_past_days', 'write_future_days'];
+  for (let i = 0; i < windowKeys.length; i++) {
+    const wk = windowKeys[i];
+    const allowZero = wk === 'read_past_days' || wk === 'write_past_days';
+    if (config[wk] !== CONFIG_BOUNDS.ALL_WINDOW_VALUE) {
+      const minVal = allowZero ? CONFIG_BOUNDS.MIN_PAST_DAYS : CONFIG_BOUNDS.MIN_FUTURE_DAYS;
+      config[wk] = Math.max(minVal, Math.min(CONFIG_BOUNDS.MAX_EXPLICIT_DAYS, config[wk]));
+    }
+  }
 
   cachePutJson(CACHE_KEYS.CONFIG, config, CACHE_LIMITS.CONFIG_TTL_SEC);
   return config;
@@ -332,12 +409,53 @@ function updateSystemConfig(patch, actorKeyName) {
     });
   }
 
-  return buildApiEnvelope(true, 200, { config: lockOutcome.result });
+  const updatedConfig = lockOutcome.result;
+  const warnings = [];
+  const windowKeys = ['read_past_days', 'read_future_days', 'write_past_days', 'write_future_days'];
+  let hasLargeWindow = false;
+  for (let i = 0; i < windowKeys.length; i++) {
+    const val = updatedConfig[windowKeys[i]];
+    if (val === 365 || val === CONFIG_BOUNDS.ALL_WINDOW_VALUE) {
+      hasLargeWindow = true;
+      break;
+    }
+  }
+  if (hasLargeWindow) {
+    warnings.push(
+      '已設定長天數或全部區間（365 / all，技術上限 1095 天）：若行程數量龐大，可能觸發 CacheService 100KB 上限而自動降級為直讀 Sheet，或增加 GAS 執行時間。'
+    );
+  }
+
+  const effectiveReadFuture =
+    updatedConfig.read_future_days === CONFIG_BOUNDS.ALL_WINDOW_VALUE
+      ? Infinity
+      : updatedConfig.read_future_days;
+  const effectiveWriteFuture =
+    updatedConfig.write_future_days === CONFIG_BOUNDS.ALL_WINDOW_VALUE
+      ? Infinity
+      : updatedConfig.write_future_days;
+
+  if (effectiveWriteFuture > effectiveReadFuture) {
+    warnings.push(
+      '寫入未來天數（' +
+        updatedConfig.write_future_days +
+        '）大於讀取未來天數（' +
+        updatedConfig.read_future_days +
+        '）：AI Agent 無法檢查讀取窗口以外的撞期狀況（盲約模式）。'
+    );
+  }
+
+  return buildApiEnvelope(true, 200, {
+    config: updatedConfig,
+    warnings: warnings,
+  });
 }
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     isSafeExternalIcsUrl_,
+    parseWindowDaysInput_,
+    resolveEffectiveDays,
     validateConfigPatch,
     parseConfigValue_,
     getSystemConfig,

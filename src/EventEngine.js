@@ -142,9 +142,11 @@ function listActiveVirtualEvents(forceRefresh) {
 
   const config = getSystemConfig(false);
   const nowMs = Date.now();
-  const windowEndMs = nowMs + config.window_days * 24 * 60 * 60 * 1000;
-  // 近期作廢事件保留過去 24 小時至窗口結束，方便 Web UI 與 .ics 顯示 [已取消] 標記
-  const minVisibleMs = nowMs - 24 * 60 * 60 * 1000;
+  const pastMs = resolveEffectiveDays(config.read_past_days) * 24 * 60 * 60 * 1000;
+  const futureMs = resolveEffectiveDays(config.read_future_days) * 24 * 60 * 60 * 1000;
+  const windowEndMs = nowMs + futureMs;
+  // 近期作廢事件至少保留過去 24 小時（或依 read_past_days 延伸），方便 Web UI 與 .ics 顯示 [已取消] 標記
+  const minVisibleMs = nowMs - Math.max(24 * 60 * 60 * 1000, pastMs);
 
   const { events } = readAllVirtualEventsFromSheet_();
   const visible = [];
@@ -208,16 +210,26 @@ function validateEventPayload_(input, config) {
   }
 
   const nowMs = Date.now();
+  const pastWriteDays = resolveEffectiveDays(config.write_past_days);
+  const futureWriteDays = resolveEffectiveDays(config.write_future_days);
   // 容許 60 秒時鐘微差避免邊界誤判
-  const minAllowedMs = nowMs - 60 * 1000;
-  const maxAllowedMs = nowMs + config.window_days * 24 * 60 * 60 * 1000;
+  const minAllowedMs = nowMs - pastWriteDays * 24 * 60 * 60 * 1000 - 60 * 1000;
+  const maxAllowedMs = nowMs + futureWriteDays * 24 * 60 * 60 * 1000;
 
   if (startDate.getTime() < minAllowedMs || startDate.getTime() > maxAllowedMs) {
+    const pastLabel =
+      config.write_past_days === CONFIG_BOUNDS.ALL_WINDOW_VALUE
+        ? '全部過去'
+        : '過去 ' + config.write_past_days + ' 天';
+    const futureLabel =
+      config.write_future_days === CONFIG_BOUNDS.ALL_WINDOW_VALUE
+        ? '全部未來'
+        : '未來 ' + config.write_future_days + ' 天';
     return {
       valid: false,
       error: 'RANGE_REJECTED',
       message:
-        '行程起始時間超出允許窗口（僅允許現在至未來 ' + config.window_days + ' 天內）。',
+        '行程起始時間超出允許寫入窗口（目前允許：' + pastLabel + ' 至 ' + futureLabel + '）。',
     };
   }
 
@@ -450,7 +462,38 @@ function rescheduleVirtualEvent(input, actorKeyName) {
     const nowIso = new Date().toISOString();
     const beforeSnapshot = toPublicVirtualEvent_(oldEvent);
 
-    // 1. 原事件標記為 superseded（[已取消] + 灰色 + 關通知）
+    // 依系統設定切換修改模式：direct_write 原地覆蓋更新，append_tombstone 保留 [已取消] 版本鏈
+    if (config.mutation_mode === MUTATION_MODES.DIRECT_WRITE) {
+      const directUpdated = Object.assign({}, oldEvent, {
+        title: clean.title,
+        start_iso: clean.start_iso,
+        end_iso: clean.end_iso,
+        color: clean.color,
+        updated_at: nowIso,
+      });
+
+      const directRow = virtualEventToRow_(directUpdated);
+      sheet.getRange(oldEvent._rowIndex, 1, 1, directRow.length).setValues([directRow]);
+      cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
+
+      const publicUpdated = toPublicVirtualEvent_(directUpdated);
+      writeAuditLog({
+        actor_key_name: actor,
+        action_type: AUDIT_ACTIONS.DIRECT_UPDATE,
+        target_event_id: oldEvent.event_id,
+        before_snapshot: beforeSnapshot,
+        after_snapshot: publicUpdated,
+        result_status: AUDIT_STATUS.SUCCESS,
+        remark: 'direct_write 模式：已直接更新原行程',
+      });
+
+      return {
+        mode: MUTATION_MODES.DIRECT_WRITE,
+        event: publicUpdated,
+      };
+    }
+
+    // append_tombstone 模式：1. 原事件標記為 superseded（[已取消] + 灰色 + 關通知）
     const cancelledTitle =
       oldEvent.title.indexOf(EVENT_DEFAULTS.CANCELLED_PREFIX) === 0
         ? oldEvent.title
@@ -501,6 +544,7 @@ function rescheduleVirtualEvent(input, actorKeyName) {
     });
 
     return {
+      mode: MUTATION_MODES.APPEND_TOMBSTONE,
       superseded_event: publicOld,
       event: publicNew,
     };
@@ -524,21 +568,31 @@ function rescheduleVirtualEvent(input, actorKeyName) {
     return lockOutcome.result.errorEnvelope;
   }
 
+  if (lockOutcome.result.mode === MUTATION_MODES.DIRECT_WRITE) {
+    return buildApiEnvelope(true, 200, {
+      mode: MUTATION_MODES.DIRECT_WRITE,
+      event: lockOutcome.result.event,
+    });
+  }
+
   return buildApiEnvelope(true, 200, {
+    mode: MUTATION_MODES.APPEND_TOMBSTONE,
     superseded_event: lockOutcome.result.superseded_event,
     event: lockOutcome.result.event,
   });
 }
 
 /**
- * Owner 專用刪除虛擬行程（標記為 deleted 並同步寫入 OWNER_DELETE 稽核）。
+ * 刪除虛擬行程（依系統 mutation_mode 與角色記錄 OWNER_DELETE 或 DIRECT_DELETE 稽核）。
  *
  * @param {string} eventId 欲刪除之虛擬事件 ID
- * @param {string} actorKeyName 操作來源 Owner 名稱
+ * @param {string} actorKeyName 操作來源名稱
+ * @param {string} [actorRole=ROLES.OWNER] 操作者角色
  * @returns {Object} 統一 JSON 回應信封
  */
-function deleteVirtualEvent(eventId, actorKeyName) {
+function deleteVirtualEvent(eventId, actorKeyName, actorRole) {
   const actor = actorKeyName || 'OWNER';
+  const role = actorRole || ROLES.OWNER;
   const targetId = typeof eventId === 'string' ? eventId.trim() : '';
 
   if (!targetId) {
@@ -554,6 +608,8 @@ function deleteVirtualEvent(eventId, actorKeyName) {
       message: '原始日曆行程為唯讀資料源，禁止刪除。',
     });
   }
+
+  const config = getSystemConfig(false);
 
   const lockOutcome = withScriptLock(function () {
     const { sheet, events } = readAllVirtualEventsFromSheet_();
@@ -582,14 +638,19 @@ function deleteVirtualEvent(eventId, actorKeyName) {
     sheet.getRange(target._rowIndex, 1, 1, row.length).setValues([row]);
     cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
 
+    const isDirectByContrib =
+      config.mutation_mode === MUTATION_MODES.DIRECT_WRITE && role !== ROLES.OWNER;
+
     writeAuditLog({
       actor_key_name: actor,
-      action_type: AUDIT_ACTIONS.OWNER_DELETE,
+      action_type: isDirectByContrib
+        ? AUDIT_ACTIONS.DIRECT_DELETE
+        : AUDIT_ACTIONS.OWNER_DELETE,
       target_event_id: targetId,
       before_snapshot: beforeSnapshot,
       after_snapshot: toPublicVirtualEvent_(deletedEvent),
       result_status: AUDIT_STATUS.SUCCESS,
-      remark: 'Owner 已刪除虛擬行程',
+      remark: isDirectByContrib ? 'direct_write 模式：協作者刪除虛擬行程' : 'Owner 已刪除虛擬行程',
     });
 
     return { deleted: true, event_id: targetId };

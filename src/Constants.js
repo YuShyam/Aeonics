@@ -119,15 +119,23 @@ const ROLE_PREFIX_MAP = Object.freeze({
 const AUDIT_ACTIONS = Object.freeze({
   CREATE: 'CREATE',
   AUTO_RESCHEDULE: 'AUTO_RESCHEDULE',
+  DIRECT_UPDATE: 'DIRECT_UPDATE',
   DEDUP_BLOCKED: 'DEDUP_BLOCKED',
   RANGE_REJECTED: 'RANGE_REJECTED',
   OWNER_DELETE: 'OWNER_DELETE',
+  DIRECT_DELETE: 'DIRECT_DELETE',
   DAILY_ARCHIVE: 'DAILY_ARCHIVE',
   AUTH_FAILED: 'AUTH_FAILED',
   LOCK_TIMEOUT: 'LOCK_TIMEOUT',
   CONFIG_UPDATED: 'CONFIG_UPDATED',
   KEY_CREATED: 'KEY_CREATED',
   KEY_REVOKED: 'KEY_REVOKED',
+});
+
+/** @const {Object<string, string>} 虛擬行程修改與刪除策略 */
+const MUTATION_MODES = Object.freeze({
+  APPEND_TOMBSTONE: 'append_tombstone',
+  DIRECT_WRITE: 'direct_write',
 });
 
 /** @const {Object<string, string>} 稽核結果狀態 */
@@ -141,7 +149,11 @@ const AUDIT_STATUS = Object.freeze({
 const DEFAULT_CONFIG = Object.freeze({
   selected_calendar_ids: [],
   external_ics_urls: [],
-  window_days: 14,
+  read_past_days: 0,
+  read_future_days: 14,
+  write_past_days: 0,
+  write_future_days: 14,
+  mutation_mode: MUTATION_MODES.APPEND_TOMBSTONE,
   timezone: 'Asia/Taipei',
   audit_max_rows: 20000,
   audit_keep_rows: 5000,
@@ -163,8 +175,11 @@ const EVENT_DEFAULTS = Object.freeze({
 
 /** @const {Object<string, number>} 系統安全硬性邊界 */
 const CONFIG_BOUNDS = Object.freeze({
-  MIN_WINDOW_DAYS: 1,
-  MAX_WINDOW_DAYS: 90,
+  ALL_WINDOW_VALUE: -1,
+  ALL_WINDOW_TECH_CAP_DAYS: 1095, // 選擇 "all" 時的技術保護上限（約 3 年），避免 GAS 逾時
+  MAX_EXPLICIT_DAYS: 365,
+  MIN_FUTURE_DAYS: 1,
+  MIN_PAST_DAYS: 0,
   MIN_AUDIT_MAX_ROWS: 1000,
   MIN_AUDIT_KEEP_ROWS: 100,
   LOCK_TIMEOUT_MS: 10000,
@@ -172,12 +187,16 @@ const CONFIG_BOUNDS = Object.freeze({
 
 /** @const {Object<string, string>} System_Config 預設欄位說明 */
 const CONFIG_DESCRIPTIONS = Object.freeze({
-  selected_calendar_ids: '唯讀聚合的原始 Google 日曆 ID 陣列（JSON 格式）',
-  external_ics_urls: '唯讀聚合的外部跨平台 HTTPS .ics 訂閱網址陣列（Outlook/iCloud/Fastmail 等）',
-  window_days: '允許讀取與寫入的未來天數窗口（1~90）',
-  timezone: '系統預設時區（IANA 格式，例：Asia/Taipei）',
-  audit_max_rows: 'Audit_Log 觸發自動歸檔輪替之列數上限',
-  audit_keep_rows: 'Audit_Log 輪替後於主表保留之最新列數',
+  selected_calendar_ids: '唯讀聚合的 Google 日曆 ID 清單（JSON 陣列）',
+  external_ics_urls: '唯讀聚合的外部 HTTPS .ics 訂閱網址（支援 Outlook / iCloud / Fastmail 等）',
+  read_past_days: '允許讀取的過去天數（0、7、14、30、60、90、365 或 -1 代表全部）',
+  read_future_days: '允許讀取的未來天數（7、14、30、60、90、365 或 -1 代表全部）',
+  write_past_days: '允許補登或修改的過去天數（0 代表不允許補登過去，或填天數 / -1 代表全部）',
+  write_future_days: '允許寫入的未來天數上限（7、14、30、60、90、365 或 -1 代表全部）',
+  mutation_mode: '虛擬行程修改模式：append_tombstone（舊筆標 [已取消] 留痕）或 direct_write（直接改刪）',
+  timezone: '系統預設時區（IANA 格式，例如 Asia/Taipei）',
+  audit_max_rows: 'Audit_Log 觸發自動歸檔輪替的列數上限',
+  audit_keep_rows: 'Audit_Log 輪替後在主表保留的最新列數',
 });
 
 /**
@@ -230,6 +249,7 @@ if (typeof module !== 'undefined' && module.exports) {
     ROLE_RANK,
     ROLE_PREFIX_MAP,
     AUDIT_ACTIONS,
+    MUTATION_MODES,
     AUDIT_STATUS,
     DEFAULT_CONFIG,
     EVENT_STATUS,
