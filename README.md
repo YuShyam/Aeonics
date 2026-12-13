@@ -26,9 +26,9 @@ Giving an AI agent direct OAuth access to Google Calendar opens your entire cale
 | **Calendar apps** (Rainlendar, Apple Calendar, Google Calendar) | `GET ?format=ics` | Read-only `.ics` feed (RFC 5545 restricts `.ics` subscriptions to one-way `GET`) | Ready (Phase 2) |
 | **AI Agents & scripts** (Claude, GPT, Gemini, n8n, MCP) | `POST` JSON API | Read and write virtual events within configured windows | Ready (Phase 2) |
 | **Humans** | Web UI (`HtmlService`) | FullCalendar v6 view to inspect, drag-to-reschedule, and manage keys/settings | Ready (Phase 3) |
-| **Humans (Mobile/Google Cal)** | Optional Z-Mirror (`CalendarApp`) | One-way push of Virtual Events (`V`) into a dedicated secondary Google Calendar (`Z`) | Ready (Optional) |
+| **Humans (Mobile/Shared Cal)** | Optional Z-Sync (`CalendarApp`) | Bidirectional sync (`V <-> Z`) with a dedicated or shared Google Calendar (`Z`) | Ready (Optional) |
 
-> **Why Optional Z-Calendar Mirror (`A + B + C -> V -> Z`)?** Google Calendar refreshes external `.ics` subscriptions slowly (every 12–24 hours). Instead of WebDAV or granting AI write access to your primary calendars (`A/B/C`), Aeonics can optionally mirror `Virtual_Events` (`V`) one-way into a dedicated secondary Google Calendar (`Z`) via native `CalendarApp` (`appsscript.mirror.json` with `calendar` scope). `Z` is automatically skipped during source reads so events are never duplicated.
+> **Why Optional Bidirectional Z-Sync (`A + B + C -> V <-> Z`)?** Google Calendar refreshes external `.ics` subscriptions slowly (every 12–24 hours). Instead of WebDAV or giving AI write access to your primary calendars (`A/B/C`), Aeonics can optionally sync `Virtual_Events` (`V`) bidirectionally with a dedicated or teammate-shared Google Calendar (`Z`) via native `CalendarApp` (`appsscript.mirror.json` with `calendar` scope). Using on-demand Pull-Diff rather than owner-only `onEventUpdated` triggers lets multiple teammates edit `Z` directly on mobile while each holds their own `contributor` AI Agent key—and `Z` is automatically skipped during `A+B+C` source reads so events never duplicate.
 
 ```
 [Source Calendars (Read-Only)]
@@ -37,21 +37,21 @@ Giving an AI agent direct OAuth access to Google Calendar opens your entire cale
   C: Holiday / Team Shared Calendars
           │  (Read-only aggregation + 4-quadrant window filter)
           ▼
-[V: Aeonics Virtual Sandbox (Google Sheets)] ◄── AI Agents (POST JSON) & Web UI
+[V: Aeonics Virtual Sandbox (Google Sheets)] ◄── Multiple AI Agents (POST JSON) & Web UI
           │
           ├──► .ics Feed (?format=ics&key=...) ──► Rainlendar / Apple Calendar / Thunderbird
           │
-          └──► [Optional One-Way Mirror] ──────► Z: Dedicated Google Calendar (Aeonics_Sandbox)
-                 (Native CalendarApp API)             Instant mobile sync; skipped when reading A+B+C
+          └──► [Optional Bidirectional Z-Sync] ◄──► Z: Dedicated or Shared Google Calendar
+                 (On-Demand Pull-Diff API)             Instant mobile & multi-user edits sync back to V
 ```
 
 ```mermaid
 flowchart LR
     A["A/B/C Source Calendars<br/>(Google + HTTPS .ics, Read-Only)"] -->|Read-Only Aggregation| V["V: Virtual_Events<br/>(Google Sheets Sandbox)"]
-    AI["AI Agents / Bots"] -->|POST JSON + Key| V
-    UI["Web UI<br/>(FullCalendar v6)"] -->|Inspect / Drag| V
+    AI["Multi-User AI Agents"] -->|POST JSON + Key| V
+    UI["Web UI<br/>(FullCalendar v6)"] <-->|Inspect / Drag| V
     V -->|.ics Subscription Feed| ICS["Rainlendar / Calendar Apps"]
-    V -.->|"Optional 1-Way Mirror<br/>(Native CalendarApp, Not WebDAV)"| Z["Z: Dedicated Secondary Google Calendar<br/>(Auto-skipped on Source Read)"]
+    V <-->|"Optional Bidirectional Sync<br/>(Pull-Diff CalendarApp, Multi-User Shared)"| Z["Z: Dedicated / Shared Google Calendar<br/>(Auto-skipped on Source Read)"]
 ```
 
 ## Project Structure
@@ -180,7 +180,7 @@ node --test tests/phase1.test.js tests/phase2.test.js tests/phase3.test.js tests
 * [x] **Phase 2**: 4-quadrant time windows, switchable tombstone/direct mode, cross-platform read-only aggregation, `.ics` export, JSON API.
 * [x] **Phase 3**: FullCalendar v6 Web UI with optimistic updates, drag-to-reschedule, and Owner settings panel.
 * [x] **Phase 4**: Daily archiving trigger (`ArchiverService`), `Audit_Log` row-count rotation, and backward-compatible schema upgrades.
-* [x] **Optional Z-Calendar Mirror**: One-way push of `Virtual_Events` (`V`) into a dedicated secondary Google Calendar (`Z`) via `MirrorService` + `appsscript.mirror.json`, auto-skipped during source aggregation (plus planned CalDAV support for future self-hosted OCI deployments).
+* [x] **Optional Bidirectional Z-Calendar Sync (`V <-> Z`)**: Sync `Virtual_Events` (`V`) bidirectionally with a dedicated or teammate-shared Google Calendar (`Z`) via `MirrorService` Pull-Diff + `appsscript.mirror.json`, auto-skipped during source aggregation (plus planned CalDAV support for future self-hosted OCI deployments).
 
 ## License & Support
 

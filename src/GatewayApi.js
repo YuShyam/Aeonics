@@ -40,9 +40,14 @@ function icsOutput_(icsText) {
  * @returns {{events: Array<Object>, window_days: number, timezone: string, source_errors: Array<string>}}
  */
 function getAggregatedCalendarView(forceRefresh) {
-  const config = getSystemConfig(false);
+  let config = getSystemConfig(Boolean(forceRefresh));
+  let pullChanged = false;
+  if (config.mirror_calendar_id && typeof syncMirrorChangesFromCalendar === 'function') {
+    const syncRes = syncMirrorChangesFromCalendar(config, Boolean(forceRefresh));
+    pullChanged = Boolean(syncRes && (syncRes.created || syncRes.updated || syncRes.deleted));
+  }
   const sourceRes = fetchReadOnlySourceEvents(Boolean(forceRefresh));
-  const virtualEvents = listActiveVirtualEvents(Boolean(forceRefresh));
+  const virtualEvents = listActiveVirtualEvents(Boolean(forceRefresh) || pullChanged);
 
   const combined = sourceRes.events.concat(virtualEvents);
   combined.sort(function (a, b) {

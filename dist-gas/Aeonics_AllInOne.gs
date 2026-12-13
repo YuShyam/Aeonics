@@ -97,6 +97,7 @@ const CACHE_KEYS = Object.freeze({
   CONFIG: 'VCG_CACHE_CONFIG_V1',
   EVENTS_ACTIVE: 'VCG_CACHE_EVENTS_ACTIVE_V1',
   CAL_SOURCE: 'VCG_CACHE_CAL_SOURCE_V1',
+  MIRROR_SYNC: 'VCG_CACHE_MIRROR_SYNC_V1',
   AUTH_FAIL_PREFIX: 'VCG_AUTH_FAIL_',
 });
 
@@ -106,6 +107,7 @@ const CACHE_LIMITS = Object.freeze({
   CONFIG_TTL_SEC: 300,      // 5 分鐘
   EVENTS_TTL_SEC: 180,      // 3 分鐘
   CAL_SOURCE_TTL_SEC: 120,  // 2 分鐘
+  MIRROR_SYNC_TTL_SEC: 15,  // Z 日曆雙向同步節流視窗（15 秒）
   MAX_VALUE_BYTES: 95000,   // GAS CacheService 單鍵上限 100KB，保留安全餘裕
   AUTH_FAIL_WINDOW_SEC: 60, // 認證失敗速率計算視窗
   AUTH_FAIL_MAX_PER_MIN: 20,// 每分鐘最多允許失敗次數
@@ -148,6 +150,9 @@ const AUDIT_ACTIONS = Object.freeze({
   KEY_CREATED: 'KEY_CREATED',
   KEY_REVOKED: 'KEY_REVOKED',
   MIRROR_SYNC_ERROR: 'MIRROR_SYNC_ERROR',
+  MIRROR_PULL_CREATE: 'MIRROR_PULL_CREATE',
+  MIRROR_PULL_UPDATE: 'MIRROR_PULL_UPDATE',
+  MIRROR_PULL_DELETE: 'MIRROR_PULL_DELETE',
 });
 
 /** @const {Object<string, string>} 虛擬行程修改與刪除策略 */
@@ -1347,7 +1352,7 @@ function updateSystemConfig(patch, actorKeyName) {
     }
     if (Object.prototype.hasOwnProperty.call(patch, 'mirror_calendar_id')) {
       warnings.push(
-        '已啟用單向鏡像至副日曆 Z：請確認 appsscript.json 已使用包含 calendar 寫入權限的版本（dist-gas/appsscript.mirror.json），並建議使用獨立副日曆專門接收 AI 行程。'
+        '已啟用 V <-> Z 雙向同步副日曆（支援共用日曆）：請確認 appsscript.json 已使用包含 calendar 讀寫權限的版本（dist-gas/appsscript.mirror.json），並建議使用獨立共用／副日曆專門協作 AI 行程。'
       );
     }
   }
@@ -2303,6 +2308,288 @@ function mirrorDeleteOnCalendar(targetEvent, config) {
       remark: '刪除鏡像行程失敗：' + err.message,
     });
     return { ok: false, error: err.message };
+  }
+}
+
+/**
+ * 雙向拉取比對：讀取專屬副日曆 Z（含他人共用給本帳號、具編輯權限的副日曆）之異動並回寫至 Virtual_Events。
+ * 採隨需拉取比對（On-Demand Pull-Diff），不依賴限本人日曆的 onEventUpdated 觸發器，故完全支援多人共用副日曆。
+ *
+ * @param {Object} [config] 系統設定物件（未傳時自動讀取）
+ * @param {boolean} [forceSync=false] 是否略過 15 秒節流快取強制同步
+ * @returns {{ok: boolean, skipped?: boolean, throttled?: boolean, created?: number, updated?: number, deleted?: number, error?: string}}
+ */
+function syncMirrorChangesFromCalendar(config, forceSync) {
+  try {
+    const cfg = config || getSystemConfig(false);
+    const mirrorId =
+      cfg && typeof cfg.mirror_calendar_id === 'string' ? cfg.mirror_calendar_id.trim() : '';
+    if (!mirrorId) {
+      return { ok: true, skipped: true, created: 0, updated: 0, deleted: 0 };
+    }
+
+    if (!forceSync && cacheGetJson(CACHE_KEYS.MIRROR_SYNC)) {
+      return { ok: true, throttled: true, created: 0, updated: 0, deleted: 0 };
+    }
+
+    const target = getMirrorTargetCalendar_(cfg);
+    if (!target.cal) {
+      writeAuditLog({
+        actor_key_name: 'Z_CALENDAR_SYNC',
+        action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
+        result_status: AUDIT_STATUS.ERROR,
+        remark: target.reason,
+      });
+      return { ok: false, error: target.reason, created: 0, updated: 0, deleted: 0 };
+    }
+
+    const cal = target.cal;
+    const nowMs = Date.now();
+    const pastDays = Math.max(
+      1,
+      resolveEffectiveDays(cfg.read_past_days),
+      resolveEffectiveDays(cfg.write_past_days)
+    );
+    const futureDays = Math.max(
+      14,
+      resolveEffectiveDays(cfg.read_future_days),
+      resolveEffectiveDays(cfg.write_future_days)
+    );
+    const syncStart = new Date(nowMs - pastDays * 24 * 60 * 60 * 1000);
+    const syncEnd = new Date(nowMs + futureDays * 24 * 60 * 60 * 1000);
+
+    const zEvents = cal.getEvents(syncStart, syncEnd) || [];
+    const zMap = new Map();
+    for (let i = 0; i < zEvents.length; i++) {
+      const ze = zEvents[i];
+      if (ze && ze.getId) {
+        zMap.set(ze.getId(), ze);
+      }
+    }
+
+    const ss = getGatewaySpreadsheet();
+    const vSheet = ss.getSheetByName(SHEET_NAMES.VIRTUAL_EVENTS);
+    if (!vSheet) {
+      throw new Error('找不到 Virtual_Events 工作表');
+    }
+
+    const colCount = SHEET_HEADERS[SHEET_NAMES.VIRTUAL_EVENTS].length;
+    const knownMirrorIds = new Set();
+    const vLastRow = vSheet.getLastRow();
+    const vRows =
+      vLastRow > 1 ? vSheet.getRange(2, 1, vLastRow - 1, colCount).getValues() : [];
+
+    const activeMirrorEvents = [];
+    for (let i = 0; i < vRows.length; i++) {
+      const row = vRows[i];
+      if (!row[0]) continue;
+      const ev = rowToVirtualEvent_(row, i + 2);
+      if (ev.mirror_event_id) {
+        knownMirrorIds.add(ev.mirror_event_id);
+      }
+      if (ev.status === EVENT_STATUS.ACTIVE && ev.mirror_event_id) {
+        activeMirrorEvents.push(ev);
+      }
+    }
+
+    const aSheet = ss.getSheetByName(SHEET_NAMES.ARCHIVED_EVENTS);
+    const archivedMirrorIds = new Set();
+    if (aSheet && aSheet.getLastRow() > 1) {
+      const aRows = aSheet.getRange(2, 1, aSheet.getLastRow() - 1, colCount).getValues();
+      for (let i = 0; i < aRows.length; i++) {
+        const mId = String(aRows[i][11] || '').trim();
+        if (mId) {
+          knownMirrorIds.add(mId);
+          archivedMirrorIds.add(mId);
+        }
+      }
+    }
+
+    const updates = [];
+    const deletes = [];
+    for (let i = 0; i < activeMirrorEvents.length; i++) {
+      const v = activeMirrorEvents[i];
+      const zEvent = zMap.get(v.mirror_event_id) || findMirrorEventSafe_(cal, v.mirror_event_id);
+      if (!zEvent) {
+        deletes.push({ event_id: v.event_id, mirror_event_id: v.mirror_event_id });
+        continue;
+      }
+
+      const zTitle = String(zEvent.getTitle() || '');
+      const zStart = zEvent.getStartTime();
+      const zEnd = zEvent.getEndTime();
+      const zStartMs = zStart.getTime();
+      const zEndMs = zEnd.getTime();
+      const vStartMs = new Date(v.start_iso).getTime();
+      const vEndMs = new Date(v.end_iso).getTime();
+
+      if (zTitle !== v.title || zStartMs !== vStartMs || zEndMs !== vEndMs) {
+        updates.push({
+          event_id: v.event_id,
+          mirror_event_id: v.mirror_event_id,
+          title: zTitle,
+          start_iso: zStart.toISOString(),
+          end_iso: zEnd.toISOString(),
+        });
+      }
+    }
+
+    const creates = [];
+    for (const [zId, zEvent] of zMap.entries()) {
+      if (knownMirrorIds.has(zId)) {
+        continue;
+      }
+      const zTitle = String(zEvent.getTitle() || '');
+      if (zTitle.indexOf(EVENT_DEFAULTS.CANCELLED_PREFIX) === 0) {
+        continue;
+      }
+      creates.push({
+        mirror_event_id: zId,
+        title: zTitle || '(無標題)',
+        start_iso: zEvent.getStartTime().toISOString(),
+        end_iso: zEvent.getEndTime().toISOString(),
+      });
+    }
+
+    if (updates.length === 0 && deletes.length === 0 && creates.length === 0) {
+      cachePutJson(CACHE_KEYS.MIRROR_SYNC, { ts: Date.now() }, CACHE_LIMITS.MIRROR_SYNC_TTL_SEC);
+      return { ok: true, created: 0, updated: 0, deleted: 0 };
+    }
+
+    const lockOutcome = withScriptLock(function () {
+      const lockedLastRow = vSheet.getLastRow();
+      const lockedRows =
+        lockedLastRow > 1 ? vSheet.getRange(2, 1, lockedLastRow - 1, colCount).getValues() : [];
+      const lockedEventMap = new Map();
+      const lockedKnownMirrorIds = new Set(archivedMirrorIds);
+
+      for (let i = 0; i < lockedRows.length; i++) {
+        const row = lockedRows[i];
+        if (!row[0]) continue;
+        const ev = rowToVirtualEvent_(row, i + 2);
+        lockedEventMap.set(ev.event_id, ev);
+        if (ev.mirror_event_id) {
+          lockedKnownMirrorIds.add(ev.mirror_event_id);
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      let updatedCount = 0;
+      let deletedCount = 0;
+      let createdCount = 0;
+
+      for (let i = 0; i < updates.length; i++) {
+        const u = updates[i];
+        const current = lockedEventMap.get(u.event_id);
+        if (!current || current.status !== EVENT_STATUS.ACTIVE) continue;
+
+        const nextEv = Object.assign({}, current, {
+          title: sanitizeSheetText(u.title),
+          start_iso: u.start_iso,
+          end_iso: u.end_iso,
+          updated_at: nowIso,
+        });
+        vSheet.getRange(current._rowIndex, 1, 1, colCount).setValues([virtualEventToRow_(nextEv)]);
+        updatedCount += 1;
+
+        writeAuditLog({
+          actor_key_name: 'Z_CALENDAR_SYNC',
+          action_type: AUDIT_ACTIONS.MIRROR_PULL_UPDATE,
+          target_event_id: current.event_id,
+          before_snapshot: toPublicVirtualEvent_(current),
+          after_snapshot: toPublicVirtualEvent_(nextEv),
+          result_status: AUDIT_STATUS.SUCCESS,
+          remark: '從共用副日曆 Z 拉取人工變更並同步回 V',
+        });
+      }
+
+      for (let i = 0; i < deletes.length; i++) {
+        const d = deletes[i];
+        const current = lockedEventMap.get(d.event_id);
+        if (!current || current.status !== EVENT_STATUS.ACTIVE) continue;
+
+        const nextEv = Object.assign({}, current, { updated_at: nowIso });
+        if (cfg.mutation_mode === MUTATION_MODES.DIRECT_WRITE) {
+          nextEv.status = EVENT_STATUS.DELETED;
+        } else {
+          nextEv.status = EVENT_STATUS.SUPERSEDED;
+          nextEv.title =
+            current.title.indexOf(EVENT_DEFAULTS.CANCELLED_PREFIX) === 0
+              ? current.title
+              : EVENT_DEFAULTS.CANCELLED_PREFIX + current.title;
+          nextEv.color = EVENT_DEFAULTS.CANCELLED_COLOR;
+          nextEv.notify_enabled = false;
+        }
+        vSheet.getRange(current._rowIndex, 1, 1, colCount).setValues([virtualEventToRow_(nextEv)]);
+        deletedCount += 1;
+
+        writeAuditLog({
+          actor_key_name: 'Z_CALENDAR_SYNC',
+          action_type: AUDIT_ACTIONS.MIRROR_PULL_DELETE,
+          target_event_id: current.event_id,
+          before_snapshot: toPublicVirtualEvent_(current),
+          after_snapshot: toPublicVirtualEvent_(nextEv),
+          result_status: AUDIT_STATUS.SUCCESS,
+          remark: '副日曆 Z 已移除該事件，同步標記 V 狀態',
+        });
+      }
+
+      const newRows = [];
+      for (let i = 0; i < creates.length; i++) {
+        const c = creates[i];
+        if (lockedKnownMirrorIds.has(c.mirror_event_id)) continue;
+        lockedKnownMirrorIds.add(c.mirror_event_id);
+
+        const newEv = {
+          event_id: generateVirtualEventId_(),
+          parent_event_id: '',
+          status: EVENT_STATUS.ACTIVE,
+          title: sanitizeSheetText(c.title),
+          start_iso: c.start_iso,
+          end_iso: c.end_iso,
+          color: EVENT_DEFAULTS.DEFAULT_COLOR,
+          notify_enabled: false,
+          created_by_key: 'Z_CALENDAR_SYNC',
+          created_at: nowIso,
+          updated_at: nowIso,
+          mirror_event_id: c.mirror_event_id,
+        };
+        newRows.push(virtualEventToRow_(newEv));
+        createdCount += 1;
+
+        writeAuditLog({
+          actor_key_name: 'Z_CALENDAR_SYNC',
+          action_type: AUDIT_ACTIONS.MIRROR_PULL_CREATE,
+          target_event_id: newEv.event_id,
+          after_snapshot: toPublicVirtualEvent_(newEv),
+          result_status: AUDIT_STATUS.SUCCESS,
+          remark: '從共用副日曆 Z 匯入人工新增行程至 V',
+        });
+      }
+
+      if (newRows.length > 0) {
+        const appendRowStart = vSheet.getLastRow() + 1;
+        vSheet.getRange(appendRowStart, 1, newRows.length, colCount).setValues(newRows);
+      }
+
+      cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
+      cachePutJson(CACHE_KEYS.MIRROR_SYNC, { ts: Date.now() }, CACHE_LIMITS.MIRROR_SYNC_TTL_SEC);
+
+      return { created: createdCount, updated: updatedCount, deleted: deletedCount };
+    });
+
+    if (!lockOutcome.acquired) {
+      return { ok: false, error: 'LOCK_TIMEOUT', created: 0, updated: 0, deleted: 0 };
+    }
+    return Object.assign({ ok: true }, lockOutcome.result);
+  } catch (err) {
+    writeAuditLog({
+      actor_key_name: 'Z_CALENDAR_SYNC',
+      action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
+      result_status: AUDIT_STATUS.ERROR,
+      remark: '從副日曆 Z 拉取異動失敗：' + err.message,
+    });
+    return { ok: false, error: err.message, created: 0, updated: 0, deleted: 0 };
   }
 }
 
@@ -3367,15 +3654,20 @@ function rotateAuditLogIfNeeded() {
  * @returns {{events: Object, audit: Object}} 執行結果摘要
  */
 function runDailyMaintenance() {
+  let syncRes = { ok: true, skipped: true };
+  if (typeof syncMirrorChangesFromCalendar === 'function') {
+    syncRes = syncMirrorChangesFromCalendar(getSystemConfig(true), true);
+  }
   const eventsRes = archiveExpiredVirtualEvents();
   const auditRes = rotateAuditLogIfNeeded();
   cacheRemoveAll([CACHE_KEYS.EVENTS_ACTIVE, CACHE_KEYS.CAL_SOURCE]);
   Logger.log(
-    '[ArchiverService] 每日維護完成：歸檔行程=%s，日誌輪替=%s',
+    '[ArchiverService] 每日維護完成：Z雙向同步=%s，歸檔行程=%s，日誌輪替=%s',
+    JSON.stringify(syncRes),
     JSON.stringify(eventsRes),
     JSON.stringify(auditRes)
   );
-  return { events: eventsRes, audit: auditRes };
+  return { sync: syncRes, events: eventsRes, audit: auditRes };
 }
 
 /**
@@ -4039,9 +4331,14 @@ function icsOutput_(icsText) {
  * @returns {{events: Array<Object>, window_days: number, timezone: string, source_errors: Array<string>}}
  */
 function getAggregatedCalendarView(forceRefresh) {
-  const config = getSystemConfig(false);
+  let config = getSystemConfig(Boolean(forceRefresh));
+  let pullChanged = false;
+  if (config.mirror_calendar_id && typeof syncMirrorChangesFromCalendar === 'function') {
+    const syncRes = syncMirrorChangesFromCalendar(config, Boolean(forceRefresh));
+    pullChanged = Boolean(syncRes && (syncRes.created || syncRes.updated || syncRes.deleted));
+  }
   const sourceRes = fetchReadOnlySourceEvents(Boolean(forceRefresh));
-  const virtualEvents = listActiveVirtualEvents(Boolean(forceRefresh));
+  const virtualEvents = listActiveVirtualEvents(Boolean(forceRefresh) || pullChanged);
 
   const combined = sourceRes.events.concat(virtualEvents);
   combined.sort(function (a, b) {

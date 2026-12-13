@@ -329,4 +329,155 @@ describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日�
     assert.equal(s2.installed, false);
     assert.equal(s2.alreadyExists, true);
   });
+
+  it('Z <-> V 雙向拉取（更新）：人類於共用 Z 日曆修改標題與時間後，getAggregatedCalendarView 應立即回寫 V 且不重複迴圈', () => {
+    const start = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
+    const end = new Date(start.getTime() + 60 * 60 * 1000);
+    const editedStart = new Date(start.getTime() + 2 * 60 * 60 * 1000);
+    const editedEnd = new Date(editedStart.getTime() + 90 * 60 * 1000);
+
+    // 模擬他人共用給本帳號的副日曆 (isOwnedByMe() === false)
+    const sharedZ = createMockCalendar('cal_shared_z', 'Team_Shared_Z');
+    sharedZ.isOwnedByMe = () => false;
+    env.calendars.set('cal_shared_z', sharedZ);
+    api.updateSystemConfig({ mirror_calendar_id: 'cal_shared_z' }, 'Owner_Test');
+
+    const created = api.createVirtualEvent(
+      {
+        title: 'AI 初排聚餐',
+        start_iso: start.toISOString(),
+        end_iso: end.toISOString(),
+      },
+      'Teammate_A_Key'
+    );
+    assert.equal(created.ok, true);
+
+    // 模擬隊友直接在手機 Google Calendar 的共用 Z 日曆改標題與時間
+    const zEvt = sharedZ.getEventById(created.event.mirror_event_id);
+    zEvt.setTitle('人工微調聚餐（改晚上）');
+    zEvt.setTime(editedStart, editedEnd);
+
+    const view = api.getAggregatedCalendarView(true);
+    const matched = view.events.find((e) => e.event_id === created.event.event_id);
+    assert.ok(matched);
+    assert.equal(matched.title, '人工微調聚餐（改晚上）');
+    assert.equal(new Date(matched.start_iso).getTime(), editedStart.getTime());
+    assert.equal(new Date(matched.end_iso).getTime(), editedEnd.getTime());
+
+    // 二次同步應無異動，不會造成重複或無限迴圈
+    const secondSync = api.syncMirrorChangesFromCalendar(api.getSystemConfig(true), true);
+    assert.equal(secondSync.ok, true);
+    assert.equal(secondSync.created, 0);
+    assert.equal(secondSync.updated, 0);
+    assert.equal(secondSync.deleted, 0);
+
+    const auditSheet = env.spreadsheet.getSheetByName(api.SHEET_NAMES.AUDIT_LOG);
+    const auditRows = auditSheet.getRange(2, 1, auditSheet.getLastRow() - 1, 9).getValues();
+    assert.ok(auditRows.some((r) => r[3] === api.AUDIT_ACTIONS.MIRROR_PULL_UPDATE));
+  });
+
+  it('Z <-> V 雙向拉取（刪除）：Z 上刪除事件應依 mutation_mode 將 V 標為 superseded 或 deleted', () => {
+    const start = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
+    const end = new Date(start.getTime() + 60 * 60 * 1000);
+
+    const sharedZ = createMockCalendar('cal_shared_z', 'Team_Shared_Z');
+    sharedZ.isOwnedByMe = () => false;
+    env.calendars.set('cal_shared_z', sharedZ);
+
+    // 模式 1：append_tombstone
+    api.updateSystemConfig(
+      { mirror_calendar_id: 'cal_shared_z', mutation_mode: 'append_tombstone' },
+      'Owner_Test'
+    );
+    const ev1 = api.createVirtualEvent(
+      { title: '待砍行程 A', start_iso: start.toISOString(), end_iso: end.toISOString() },
+      'Teammate_A'
+    );
+    sharedZ.getEventById(ev1.event.mirror_event_id).deleteEvent();
+
+    const syncTomb = api.syncMirrorChangesFromCalendar(api.getSystemConfig(true), true);
+    assert.equal(syncTomb.ok, true);
+    assert.equal(syncTomb.deleted, 1);
+
+    const activeListAfterTomb = api.listActiveVirtualEvents(true);
+    const v1 = activeListAfterTomb.find((e) => e.event_id === ev1.event.event_id);
+    assert.equal(v1.status, 'superseded');
+    assert.equal(v1.title, '[已取消] 待砍行程 A');
+
+    // 模式 2：direct_write
+    api.updateSystemConfig({ mutation_mode: 'direct_write' }, 'Owner_Test');
+    const ev2 = api.createVirtualEvent(
+      { title: '待砍行程 B', start_iso: start.toISOString(), end_iso: end.toISOString() },
+      'Teammate_B'
+    );
+    sharedZ.getEventById(ev2.event.mirror_event_id).deleteEvent();
+
+    const syncDirect = api.syncMirrorChangesFromCalendar(api.getSystemConfig(true), true);
+    assert.equal(syncDirect.ok, true);
+    assert.equal(syncDirect.deleted, 1);
+
+    const activeListAfterDirect = api.listActiveVirtualEvents(true);
+    assert.equal(
+      activeListAfterDirect.some((e) => e.event_id === ev2.event.event_id),
+      false
+    );
+
+    const auditSheet = env.spreadsheet.getSheetByName(api.SHEET_NAMES.AUDIT_LOG);
+    const auditRows = auditSheet.getRange(2, 1, auditSheet.getLastRow() - 1, 9).getValues();
+    assert.ok(auditRows.some((r) => r[3] === api.AUDIT_ACTIONS.MIRROR_PULL_DELETE));
+  });
+
+  it('Z <-> V 雙向拉取（新增與防呆）：共用 Z 直接新增行程應匯入 V 且不重複，並忽略 [已取消] 標記', () => {
+    const start = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+    const end = new Date(start.getTime() + 60 * 60 * 1000);
+
+    const sharedZ = createMockCalendar('cal_shared_z', 'Team_Shared_Z');
+    sharedZ.isOwnedByMe = () => false;
+    env.calendars.set('cal_shared_z', sharedZ);
+    api.updateSystemConfig({ mirror_calendar_id: 'cal_shared_z' }, 'Owner_Test');
+
+    const createdZ = sharedZ.createEvent('隊友直接新增會議', start, end);
+    sharedZ.createEvent('[已取消] 歷史保留卡片', start, end);
+
+    const sync1 = api.syncMirrorChangesFromCalendar(api.getSystemConfig(true), true);
+    assert.equal(sync1.ok, true);
+    assert.equal(sync1.created, 1);
+
+    const list1 = api.listActiveVirtualEvents(true);
+    const imported = list1.find((e) => e.mirror_event_id === createdZ.getId());
+    assert.ok(imported);
+    assert.equal(imported.title, '隊友直接新增會議');
+    assert.equal(imported.created_by_key, 'Z_CALENDAR_SYNC');
+    assert.equal(
+      list1.some((e) => e.title === '[已取消] 歷史保留卡片'),
+      false
+    );
+
+    // 二次強制同步不得重複匯入同一筆 Z 事件
+    const sync2 = api.syncMirrorChangesFromCalendar(api.getSystemConfig(true), true);
+    assert.equal(sync2.created, 0);
+
+    const auditSheet = env.spreadsheet.getSheetByName(api.SHEET_NAMES.AUDIT_LOG);
+    const auditRows = auditSheet.getRange(2, 1, auditSheet.getLastRow() - 1, 9).getValues();
+    assert.ok(auditRows.some((r) => r[3] === api.AUDIT_ACTIONS.MIRROR_PULL_CREATE));
+  });
+
+  it('syncMirrorChangesFromCalendar 應支援 15 秒節流快取，且 forceSync=true 可略過節流', () => {
+    const sharedZ = createMockCalendar('cal_shared_z', 'Team_Shared_Z');
+    env.calendars.set('cal_shared_z', sharedZ);
+    api.updateSystemConfig({ mirror_calendar_id: 'cal_shared_z' }, 'Owner_Test');
+
+    const cfg = api.getSystemConfig(true);
+    const first = api.syncMirrorChangesFromCalendar(cfg, false);
+    assert.equal(first.ok, true);
+    assert.equal(Boolean(first.throttled), false);
+
+    const throttled = api.syncMirrorChangesFromCalendar(cfg, false);
+    assert.equal(throttled.ok, true);
+    assert.equal(throttled.throttled, true);
+
+    const forced = api.syncMirrorChangesFromCalendar(cfg, true);
+    assert.equal(forced.ok, true);
+    assert.equal(Boolean(forced.throttled), false);
+  });
 });

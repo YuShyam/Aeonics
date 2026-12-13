@@ -671,7 +671,7 @@
               </div>
             </div>
             <div class="field" style="margin-top: 14px; margin-bottom: 0;">
-              <label for="wizardMirrorCal">單向鏡像輸出至專屬 Google 副日曆 Z（選填，需用 appsscript.mirror.json）</label>
+              <label for="wizardMirrorCal">雙向同步輸出至專屬 Google 副日曆 Z（選填，需用 appsscript.mirror.json，支援多人共用）</label>
               <select id="wizardMirrorCal">
                 <option value="">不啟用（純沙盒，僅透過 Web UI 與 .ics 查看）</option>
               </select>
@@ -958,7 +958,7 @@
       </div>
 
       <div class="field">
-        <label for="cfgMirrorCal">單向鏡像輸出至專屬 Google 副日曆 Z（選填，手機秒級同步用）</label>
+        <label for="cfgMirrorCal">雙向同步至專屬 Google 副日曆 Z（選填，支援手機直接編修與多人共用）</label>
         <select id="cfgMirrorCal">
           <option value="">不啟用（純沙盒模式）</option>
         </select>
@@ -1107,10 +1107,9 @@
         if (Array.isArray(cals)) {
           for (let i = 0; i < cals.length; i++) {
             const c = cals[i];
-            if (!c.is_owned) continue;
             const opt = document.createElement('option');
             opt.value = c.id;
-            opt.textContent = '單向鏡像到：' + c.name;
+            opt.textContent = '雙向同步：' + c.name + (c.is_owned ? '（自有）' : '（共用）');
             selectEl.appendChild(opt);
           }
         }
@@ -1203,7 +1202,7 @@
           '讀取：過去 ' + formatWindowLabel(currentMeta.read_past_days) + ' / 未來 ' + formatWindowLabel(currentMeta.read_future_days),
           '寫入：過去 ' + formatWindowLabel(currentMeta.write_past_days) + ' / 未來 ' + formatWindowLabel(currentMeta.write_future_days),
           '模式：' + currentMeta.mutation_mode,
-          '鏡像副日曆 Z：' + (currentMeta.mirror_calendar_id ? '已啟用' : '未啟用'),
+          'Z 日曆雙向同步：' + (currentMeta.mirror_calendar_id ? '已啟用' : '未啟用'),
         ];
         for (let i = 0; i < lines.length; i++) {
           const span = document.createElement('span');

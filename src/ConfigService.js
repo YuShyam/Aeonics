@@ -476,7 +476,7 @@ function updateSystemConfig(patch, actorKeyName) {
     }
     if (Object.prototype.hasOwnProperty.call(patch, 'mirror_calendar_id')) {
       warnings.push(
-        '已啟用單向鏡像至副日曆 Z：請確認 appsscript.json 已使用包含 calendar 寫入權限的版本（dist-gas/appsscript.mirror.json），並建議使用獨立副日曆專門接收 AI 行程。'
+        '已啟用 V <-> Z 雙向同步副日曆（支援共用日曆）：請確認 appsscript.json 已使用包含 calendar 讀寫權限的版本（dist-gas/appsscript.mirror.json），並建議使用獨立共用／副日曆專門協作 AI 行程。'
       );
     }
   }

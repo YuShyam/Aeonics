@@ -712,6 +712,9 @@ function deleteVirtualEvent(eventId, actorKeyName, actorRole) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     generateVirtualEventId_,
+    rowToVirtualEvent_,
+    virtualEventToRow_,
+    toPublicVirtualEvent_,
     listActiveVirtualEvents,
     validateEventPayload_,
     createVirtualEvent,

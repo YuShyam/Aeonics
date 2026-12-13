@@ -188,15 +188,20 @@ function rotateAuditLogIfNeeded() {
  * @returns {{events: Object, audit: Object}} 執行結果摘要
  */
 function runDailyMaintenance() {
+  let syncRes = { ok: true, skipped: true };
+  if (typeof syncMirrorChangesFromCalendar === 'function') {
+    syncRes = syncMirrorChangesFromCalendar(getSystemConfig(true), true);
+  }
   const eventsRes = archiveExpiredVirtualEvents();
   const auditRes = rotateAuditLogIfNeeded();
   cacheRemoveAll([CACHE_KEYS.EVENTS_ACTIVE, CACHE_KEYS.CAL_SOURCE]);
   Logger.log(
-    '[ArchiverService] 每日維護完成：歸檔行程=%s，日誌輪替=%s',
+    '[ArchiverService] 每日維護完成：Z雙向同步=%s，歸檔行程=%s，日誌輪替=%s',
+    JSON.stringify(syncRes),
     JSON.stringify(eventsRes),
     JSON.stringify(auditRes)
   );
-  return { events: eventsRes, audit: auditRes };
+  return { sync: syncRes, events: eventsRes, audit: auditRes };
 }
 
 /**

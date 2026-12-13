@@ -26,32 +26,32 @@ Aeonics 是架在原生行事曆與 AI Agent、外部工具之間的安全沙盒
 | **日曆軟體**（Rainlendar、手機日曆、Google 日曆） | `GET ?format=ics` | 唯讀 `.ics` 訂閱（RFC 5545 訂閱端只會發 `GET`，無法回寫） | 已完成（Phase 2） |
 | **AI Agent 與腳本**（Claude、GPT、Gemini、n8n、MCP） | `POST` JSON API | 在允許的時間窗口內讀取與新增／改期虛擬行程 | 已完成（Phase 2） |
 | **人類操作** | Web UI（`HtmlService`） | FullCalendar v6 小型 Google 日曆介面，支援拖曳改期與管理設定 | 已完成（Phase 3） |
-| **人類操作（手機即時同步）** | 選配 Z 日曆單向鏡像（`CalendarApp`） | 把虛擬行程 `V` 單向鏡像至個人專屬 Google 副日曆 `Z` | 已完成（選配） |
+| **人類操作（手機即時雙向編修）** | 選配 Z 日曆雙向同步（`CalendarApp`） | 把虛擬行程 `V` 雙向同步至專屬／多人共用 Google 副日曆 `Z` | 已完成（選配） |
 
-> **為什麼需要選配 Z 日曆單向鏡像（`A + B + C -> V -> Z`）？** Google 官方抓取外部 `.ics` 網址有 12～24 小時的延遲，Rainlendar 則可調成每 15 分鐘更新。如果你希望在手機 Google Calendar App 秒級看到 AI 排好的行程，又不想讓 AI 碰到原本的日曆，可以開啟單向鏡像模式（改用 `appsscript.mirror.json` 的 `calendar` 權限，走 Google 原生 `CalendarApp` API，**不是 WebDAV**），把 `V` 單向寫到獨立副日曆 `Z`；讀取 `A+B+C` 時系統會自動略過 `Z`，不會產生重複行程。
+> **為什麼需要選配 Z 日曆雙向同步（`A + B + C -> V <-> Z`）？** Google 官方抓取外部 `.ics` 網址有 12～24 小時的延遲，Rainlendar 則可調成每 15 分鐘更新。如果你想跟團隊夥伴在各自手機 Google Calendar App 即時查看、改時間、刪掉或補進新行程，同時每個人又擁有獨立的 `contributor` AI Agent 金鑰，只要開啟雙向同步模式（維持兩份設定檔安全策略：想開通 Z 才改用 `appsscript.mirror.json` 的 `calendar` 權限），Aeonics 會透過**隨需拉取比對（Pull-Diff）**把 `Z` 上的異動同步回 `V`（不綁定限本人日曆的 `onEventUpdated` 觸發器，所以**完全支援多人共用副日曆**），讀取 `A+B+C` 時也會自動跳過 `Z` 不重複抓回。
 
 ```
 [唯讀來源日曆群]
   A：個人 Google 主日曆 / 共用日曆（calendar.readonly）
   B：外部 HTTPS .ics（Outlook / iCloud / 公司行事曆）
   C：節慶 / 團隊共用日曆
-          │  唯讀聚合 + 四象限時間窗口過濾（自動排除 Z 鏡像日曆防重複）
+          │  唯讀聚合 + 四象限時間窗口過濾（自動排除 Z 同步日曆防重複）
           ▼
-[V：Aeonics 虛擬日曆層（Google Sheet：Virtual_Events）] ◄── AI Agent (POST JSON) / Web UI
+[V：Aeonics 虛擬日曆層（Google Sheet：Virtual_Events）] ◄── 多人 AI Agent (各自金鑰) & Web UI
           │
           ├──► .ics 訂閱網址（GET ?format=ics&key=...）──► Rainlendar / Apple / Thunderbird
           │
-          └──► [選配單向鏡像] ──► Z：獨立 Google 副日曆（例：Aeonics_Sandbox，原生 API）
-                 （需 appsscript.mirror.json）    手機秒級同步，原日曆 A/B/C 依然零異動
+          └──► [選配雙向同步] ◄──► Z：專屬或多人共用 Google 副日曆（原生 CalendarApp API）
+                 （需 appsscript.mirror.json）  手機直接編修／新增／刪除可同步回 V，原日曆零異動
 ```
 
 ```mermaid
 flowchart LR
     A["A/B/C 原始日曆群<br/>(Google + HTTPS .ics 唯讀)"] -->|唯讀聚合| V["V: Virtual_Events<br/>(Google Sheet 安全沙盒)"]
-    AI["AI Agent / 自動化腳本"] -->|POST JSON + 金鑰| V
-    UI["Web UI (FullCalendar v6)"] -->|檢視 / 拖曳改期| V
+    AI["多人 AI Agent（各自金鑰）"] -->|POST JSON + 金鑰| V
+    UI["Web UI (FullCalendar v6)"] <-->|檢視 / 拖曳改期| V
     V -->|.ics 唯讀訂閱| ICS["Rainlendar / 日曆軟體"]
-    V -.->|"選配單向鏡像<br/>(原生 CalendarApp，非 WebDAV)"| Z["Z: 專屬 Google 副日曆<br/>(讀取來源時自動略過)"]
+    V <-->|"選配雙向同步<br/>(Pull-Diff 原生 CalendarApp，支援多人共用)"| Z["Z: 專屬／共用 Google 副日曆<br/>(讀取來源時自動略過)"]
 ```
 
 ## 專案目錄結構
@@ -64,7 +64,7 @@ Aeonics/
 │   ├── Aeonics_AllInOne.gs       # 貼進 Code.gs
 │   ├── WebUI.html                # 貼進 WebUI.html
 │   ├── appsscript.json           # 預設鎖定 calendar.readonly 最小權限設定
-│   └── appsscript.mirror.json    # 選配 Z 日曆單向鏡像專用權限（calendar scope）
+│   └── appsscript.mirror.json    # 選配 Z 日曆雙向同步專用權限（calendar scope）
 ├── docs/
 │   └── SPEC.md                   # 系統規格說明書
 ├── scripts/
@@ -79,7 +79,7 @@ Aeonics/
 │   ├── AuditService.js           # Audit_Log 同步落盤與敏感字元遮罩
 │   ├── AuthService.js            # 256-bit 金鑰生成、HMAC-SHA-512、固定時間比對
 │   ├── CalendarSourceService.js  # Google Calendar 與外部 HTTPS .ics 唯讀聚合（自動跳過 Z 日曆）
-│   ├── MirrorService.js          # 選配 V -> Z 專屬副日曆單向鏡像（Fail-Soft）
+│   ├── MirrorService.js          # 選配 V <-> Z 雙向同步引擎（Pull-Diff + Fail-Soft）
 │   ├── EventEngine.js            # 時間窗口、重複攔截、Overbooking、改期／直改引擎
 │   ├── ArchiverService.js        # Phase 4 每日過期歸檔與 Audit_Log 筆數輪替
 │   ├── IcsBuilder.js             # RFC 5545 .ics 產生器（STATUS:CANCELLED / 折行 / 跳脫）
@@ -92,8 +92,7 @@ Aeonics/
 │   ├── phase1.test.js            # Phase 1 資料層與資安測試
 │   ├── phase2.test.js            # Phase 2 引擎、聚合、ICS 與 RBAC API 測試
 │   ├── phase3.test.js            # Phase 3 Web UI RPC 與 XSS/CSRF 資安測試
-│   └── phase4.test.js            # Phase 4 單向 Z 鏡像、Fail-Soft 與每日歸檔輪替測試
-│   └── phase3.test.js            # Phase 3 Web UI、開通精靈與資安靜態檢查測試
+│   └── phase4.test.js            # Phase 4 Z 日曆雙向同步、Fail-Soft 與每日歸檔輪替測試
 ├── LICENSE                       # GNU AGPL-3.0
 ├── .clasp.json.example
 └── .gitignore
@@ -181,7 +180,7 @@ node --test tests/phase1.test.js tests/phase2.test.js tests/phase3.test.js tests
 * [x] **Phase 2**：四象限時間窗口、可切換留痕／直改模式、跨平台唯讀聚合、`.ics` 訂閱出口、JSON API。
 * [x] **Phase 3**：FullCalendar v6 Web UI（樂觀更新、拖曳改期、Owner 設定面板）。
 * [x] **Phase 4**：每日過期歸檔排程（`ArchiverService`）、`Audit_Log` 按筆數輪替、舊表第 12 欄自動補齊。
-* [x] **選配 Z 日曆單向鏡像**：透過 `MirrorService` + `appsscript.mirror.json` 把 `Virtual_Events`（`V`）單向同步至個人專屬 Google 副日曆（`Z`），手機即時同步同時保留原日曆唯讀（未來自架 OCI 託管版將再評估支援原生 CalDAV 雙向同步）。
+* [x] **選配 Z 日曆雙向同步（`V <-> Z`）**：透過 `MirrorService` 隨需拉取比對 + `appsscript.mirror.json` 把 `Virtual_Events`（`V`）與專屬／多人共用 Google 副日曆（`Z`）雙向同步，手機編修與多人協作即時回寫 `V`，同時保留原日曆 `A/B/C` 唯讀（未來自架 OCI 託管版將再評估支援原生 CalDAV 雙向同步）。
 
 ## 授權與贊助
 
