@@ -552,4 +552,34 @@ describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日�
     assert.ok(tpl.ai_agent_prompt_template.includes('KEY_REVOKED'));
     assert.ok(tpl.ai_agent_prompt_template.includes('常駐指示'));
   });
+
+  it('webAppDispatch update_config 更新讀取 60 天與寫入 90 天後，應直接回寫至 System_Config 工作表並回傳更新後範本', () => {
+    const ownerRes = api.createAccessKey('Owner_Admin', api.ROLES.OWNER, '');
+    const updRes = api.webAppDispatch({
+      key: ownerRes.key.raw_key,
+      action: 'update_config',
+      payload: {
+        read_future_days: 60,
+        write_future_days: 90,
+      },
+    });
+    assert.equal(updRes.ok, true);
+    assert.equal(updRes.config.read_future_days, 60);
+    assert.equal(updRes.config.write_future_days, 90);
+    assert.ok(updRes.warnings.some((w) => w.includes('盲約模式')));
+    assert.ok(updRes.ics_url_template.includes('?format=ics&key='));
+    assert.ok(updRes.ai_agent_prompt_template.includes('Content-Length'));
+
+    // 直接檢查 Google Sheet 實體儲存格內容
+    const cfgSheet = env.spreadsheet.getSheetByName(api.SHEET_NAMES.SYSTEM_CONFIG);
+    const rows = cfgSheet.getRange(2, 1, cfgSheet.getLastRow() - 1, 2).getValues();
+    const map = Object.fromEntries(rows.map((r) => [r[0], r[1]]));
+    assert.equal(Number(map.read_future_days), 60);
+    assert.equal(Number(map.write_future_days), 90);
+
+    // 強制清快取重讀 Sheet 也必須為 60 / 90
+    const reloaded = api.getSystemConfig(true);
+    assert.equal(reloaded.read_future_days, 60);
+    assert.equal(reloaded.write_future_days, 90);
+  });
 });

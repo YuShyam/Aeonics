@@ -1302,6 +1302,10 @@ function updateSystemConfig(patch, actorKeyName) {
       sheet.getRange(sheet.getLastRow() + 1, 1, newRows.length, 4).setValues(newRows);
     }
 
+    if (typeof SpreadsheetApp.flush === 'function') {
+      SpreadsheetApp.flush();
+    }
+
     const updated = Object.assign({}, current, sanitized);
     cachePutJson(CACHE_KEYS.CONFIG, updated, CACHE_LIMITS.CONFIG_TTL_SEC);
     cacheRemove(CACHE_KEYS.CAL_SOURCE);
@@ -1634,6 +1638,9 @@ function createAccessKey(keyName, role, expiresAtIso, actorKeyName) {
       nowIso,
     ];
     sheet.getRange(sheet.getLastRow() + 1, 1, 1, 7).setValues([row]);
+    if (typeof SpreadsheetApp.flush === 'function') {
+      SpreadsheetApp.flush();
+    }
     cacheRemove(CACHE_KEYS.KEYS);
 
     writeAuditLog({
@@ -1706,6 +1713,9 @@ function revokeAccessKey(keyNameOrPrefix, actorKeyName) {
       }
     }
 
+    if (revokedCount > 0 && typeof SpreadsheetApp.flush === 'function') {
+      SpreadsheetApp.flush();
+    }
     cacheRemove(CACHE_KEYS.KEYS);
 
     writeAuditLog({
@@ -2976,6 +2986,9 @@ function createVirtualEvent(input, actorKeyName) {
     sheet
       .getRange(sheet.getLastRow() + 1, 1, 1, row.length)
       .setValues([row]);
+    if (typeof SpreadsheetApp.flush === 'function') {
+      SpreadsheetApp.flush();
+    }
 
     cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
 
@@ -3127,6 +3140,9 @@ function rescheduleVirtualEvent(input, actorKeyName) {
 
       const directRow = virtualEventToRow_(directUpdated);
       sheet.getRange(oldEvent._rowIndex, 1, 1, directRow.length).setValues([directRow]);
+      if (typeof SpreadsheetApp.flush === 'function') {
+        SpreadsheetApp.flush();
+      }
       cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
 
       const publicUpdated = toPublicVirtualEvent_(directUpdated);
@@ -3189,6 +3205,9 @@ function rescheduleVirtualEvent(input, actorKeyName) {
 
     sheet.getRange(oldEvent._rowIndex, 1, 1, oldRow.length).setValues([oldRow]);
     sheet.getRange(sheet.getLastRow() + 1, 1, 1, newRow.length).setValues([newRow]);
+    if (typeof SpreadsheetApp.flush === 'function') {
+      SpreadsheetApp.flush();
+    }
 
     cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
 
@@ -3302,6 +3321,9 @@ function deleteVirtualEvent(eventId, actorKeyName, actorRole) {
 
     const row = virtualEventToRow_(deletedEvent);
     sheet.getRange(target._rowIndex, 1, 1, row.length).setValues([row]);
+    if (typeof SpreadsheetApp.flush === 'function') {
+      SpreadsheetApp.flush();
+    }
     cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
 
     const isDirectByContrib =
@@ -4329,7 +4351,17 @@ function webAppDispatch(request) {
       case 'update_config': {
         const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'WEB');
         if (!auth.ok) return auth;
-        return updateSystemConfig(payload, auth.key_name);
+        const res = updateSystemConfig(payload, auth.key_name);
+        if (res.ok && res.config) {
+          const execUrl = resolveWebAppExecUrl_();
+          res.ics_url_template = execUrl + '?format=ics&key=<貼上你的_readonly_金鑰>';
+          res.ai_agent_prompt_template = buildAiAgentPrompt(
+            execUrl,
+            '<貼上你的_contributor_金鑰>',
+            res.config
+          );
+        }
+        return res;
       }
 
       case 'create_key': {

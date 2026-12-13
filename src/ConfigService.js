@@ -424,6 +424,10 @@ function updateSystemConfig(patch, actorKeyName) {
       sheet.getRange(sheet.getLastRow() + 1, 1, newRows.length, 4).setValues(newRows);
     }
 
+    if (typeof SpreadsheetApp.flush === 'function') {
+      SpreadsheetApp.flush();
+    }
+
     const updated = Object.assign({}, current, sanitized);
     cachePutJson(CACHE_KEYS.CONFIG, updated, CACHE_LIMITS.CONFIG_TTL_SEC);
     cacheRemove(CACHE_KEYS.CAL_SOURCE);

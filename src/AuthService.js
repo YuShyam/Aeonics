@@ -231,6 +231,9 @@ function createAccessKey(keyName, role, expiresAtIso, actorKeyName) {
       nowIso,
     ];
     sheet.getRange(sheet.getLastRow() + 1, 1, 1, 7).setValues([row]);
+    if (typeof SpreadsheetApp.flush === 'function') {
+      SpreadsheetApp.flush();
+    }
     cacheRemove(CACHE_KEYS.KEYS);
 
     writeAuditLog({
@@ -303,6 +306,9 @@ function revokeAccessKey(keyNameOrPrefix, actorKeyName) {
       }
     }
 
+    if (revokedCount > 0 && typeof SpreadsheetApp.flush === 'function') {
+      SpreadsheetApp.flush();
+    }
     cacheRemove(CACHE_KEYS.KEYS);
 
     writeAuditLog({

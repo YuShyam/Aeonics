@@ -146,6 +146,7 @@ function installGasMocks() {
     getActiveSpreadsheet() {
       return spreadsheet;
     },
+    flush() {},
   };
 
   globalThis.PropertiesService = {

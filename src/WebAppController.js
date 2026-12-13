@@ -244,7 +244,17 @@ function webAppDispatch(request) {
       case 'update_config': {
         const auth = verifyAccessKey(rawKey, ROLES.OWNER, 'WEB');
         if (!auth.ok) return auth;
-        return updateSystemConfig(payload, auth.key_name);
+        const res = updateSystemConfig(payload, auth.key_name);
+        if (res.ok && res.config) {
+          const execUrl = resolveWebAppExecUrl_();
+          res.ics_url_template = execUrl + '?format=ics&key=<貼上你的_readonly_金鑰>';
+          res.ai_agent_prompt_template = buildAiAgentPrompt(
+            execUrl,
+            '<貼上你的_contributor_金鑰>',
+            res.config
+          );
+        }
+        return res;
       }
 
       case 'create_key': {

@@ -564,6 +564,21 @@
       font-size: 12.5px;
       margin-bottom: 14px;
     }
+    .status-banner {
+      padding: 10px 12px;
+      border-radius: var(--radius);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 500;
+      margin-bottom: 14px;
+    }
+    .status-banner-error {
+      background: var(--danger);
+      border-color: var(--danger);
+      color: var(--danger-text);
+    }
     .detail-meta {
       display: grid;
       grid-template-columns: 92px 1fr;
@@ -885,6 +900,7 @@
     </div>
     <div class="dlg-body">
       <div id="adminWarnBanner" class="warn-banner hidden"></div>
+      <div id="adminStatusBanner" class="status-banner hidden" aria-live="polite"></div>
 
       <div class="field">
         <label>勾選要聚合的 Google 日曆（唯讀來源）</label>
@@ -1064,6 +1080,7 @@
       let currentRole = 'readonly';
       let adminIcsTemplateRaw = '';
       let adminPromptTemplateRaw = '';
+      const deletingEventIds = new Set();
       let currentMeta = {
         read_past_days: 0,
         read_future_days: 14,
@@ -1074,17 +1091,37 @@
         timezone: 'Asia/Taipei',
       };
 
-      async function withButtonBusy(btn, busyLabel, taskFn) {
+      async function withButtonBusy(btn, busyLabel, taskFn, onError) {
         if (!btn || btn.disabled) return;
         const originalText = btn.textContent;
         btn.disabled = true;
         btn.textContent = busyLabel;
         try {
           return await taskFn();
+        } catch (err) {
+          if (typeof onError === 'function') {
+            onError(err);
+          } else {
+            showToast((err && err.message) || '操作失敗，請稍後再試', true);
+          }
         } finally {
           btn.textContent = originalText;
           btn.disabled = false;
         }
+      }
+
+      function showAdminBanner(msg, isError) {
+        const banner = el('adminStatusBanner');
+        if (!banner) return;
+        banner.textContent = msg;
+        banner.className = isError ? 'status-banner status-banner-error' : 'status-banner';
+      }
+
+      function clearAdminBanner() {
+        const banner = el('adminStatusBanner');
+        if (!banner) return;
+        banner.textContent = '';
+        banner.className = 'status-banner hidden';
       }
 
       function updateAdminQuickTemplates() {
@@ -1502,6 +1539,7 @@
         calList.replaceChildren();
         calList.textContent = '載入設定與日曆清單中...';
         el('adminWarnBanner').classList.add('hidden');
+        clearAdminBanner();
         el('mintedResultBox').classList.add('hidden');
         dlg.showModal();
 
@@ -1570,16 +1608,24 @@
             revBtn.style.padding = '3px 9px';
             revBtn.textContent = '停用';
             revBtn.addEventListener('click', () =>
-              withButtonBusy(revBtn, '停用中...', async () => {
-                const r = await callServer('revoke_key', { target: k.key_prefix });
-                if (!r.ok) {
-                  showToast(r.message || '停用失敗', true);
-                  return;
-                }
-                showToast('已停用金鑰 ' + k.key_name, false);
-                const refreshed = await callServer('owner_get_admin_data', {});
-                if (refreshed.ok) renderAdminKeysList(refreshed.keys || []);
-              })
+              withButtonBusy(
+                revBtn,
+                '停用中...',
+                async () => {
+                  clearAdminBanner();
+                  const r = await callServer('revoke_key', { target: k.key_prefix });
+                  if (!r.ok) {
+                    showAdminBanner(r.message || '停用失敗', true);
+                    showToast(r.message || '停用失敗', true);
+                    return;
+                  }
+                  showAdminBanner('已停用金鑰 ' + k.key_name, false);
+                  showToast('已停用金鑰 ' + k.key_name, false);
+                  const refreshed = await callServer('owner_get_admin_data', {});
+                  if (refreshed.ok) renderAdminKeysList(refreshed.keys || []);
+                },
+                (err) => showAdminBanner((err && err.message) || '停用失敗', true)
+              )
             );
             row.appendChild(revBtn);
           }
@@ -1603,31 +1649,31 @@
       }
 
       /* 事件綁定 */
-      el('loginForm').addEventListener('submit', async (e) => {
+      el('loginForm').addEventListener('submit', (e) => {
         e.preventDefault();
         const candidate = el('keyInput').value.trim();
         if (!candidate) return;
 
         el('loginError').textContent = '';
-        el('loginSubmitBtn').disabled = true;
-
-        try {
-          const res = await enterCalendarWithKey(candidate);
-          if (!res.ok) {
-            el('loginError').textContent = res.message || '驗證失敗';
+        withButtonBusy(
+          el('loginSubmitBtn'),
+          '登入中...',
+          async () => {
+            const res = await enterCalendarWithKey(candidate);
+            if (!res.ok) {
+              el('loginError').textContent = res.message || '驗證失敗';
+            }
+          },
+          (err) => {
+            activeKey = null;
+            el('loginError').textContent = err.message;
           }
-        } catch (err) {
-          activeKey = null;
-          el('loginError').textContent = err.message;
-        } finally {
-          el('loginSubmitBtn').disabled = false;
-        }
+        );
       });
 
-      el('setupWizardForm').addEventListener('submit', async (e) => {
+      el('setupWizardForm').addEventListener('submit', (e) => {
         e.preventDefault();
         el('wizardError').textContent = '';
-        el('btnCompleteSetup').disabled = true;
 
         const selectedIds = [];
         document.querySelectorAll('.wizard-cal-chk:checked').forEach((chk) => {
@@ -1648,32 +1694,35 @@
           web_app_url: el('wizardWebAppUrl').value.trim(),
         };
 
-        try {
-          const res = await callServer('complete_first_run_setup', payload);
-          if (!res.ok) {
-            el('wizardError').textContent = res.message || '開通失敗';
-            return;
-          }
-          el('doneIcsUrl').value = res.ics_subscribe_url || '';
-          el('doneAiPrompt').value = res.ai_agent_prompt || '';
-          el('doneOwnerKey').value = res.owner_key || '';
-          mintedOwnerKeyBuffer = res.owner_key || null;
+        withButtonBusy(
+          el('btnCompleteSetup'),
+          '開通中...',
+          async () => {
+            const res = await callServer('complete_first_run_setup', payload);
+            if (!res.ok) {
+              el('wizardError').textContent = res.message || '開通失敗';
+              return;
+            }
+            el('doneIcsUrl').value = res.ics_subscribe_url || '';
+            el('doneAiPrompt').value = res.ai_agent_prompt || '';
+            el('doneOwnerKey').value = res.owner_key || '';
+            mintedOwnerKeyBuffer = res.owner_key || null;
 
-          const warnEl = el('setupDoneWarn');
-          if (Array.isArray(res.warnings) && res.warnings.length > 0) {
-            warnEl.textContent = res.warnings.join(' ');
-            warnEl.classList.remove('hidden');
-          } else {
-            warnEl.classList.add('hidden');
-          }
+            const warnEl = el('setupDoneWarn');
+            if (Array.isArray(res.warnings) && res.warnings.length > 0) {
+              warnEl.textContent = res.warnings.join(' ');
+              warnEl.classList.remove('hidden');
+            } else {
+              warnEl.classList.add('hidden');
+            }
 
-          el('setupWizardView').classList.add('hidden');
-          el('setupDoneView').classList.remove('hidden');
-        } catch (err) {
-          el('wizardError').textContent = err.message;
-        } finally {
-          el('btnCompleteSetup').disabled = false;
-        }
+            el('setupWizardView').classList.add('hidden');
+            el('setupDoneView').classList.remove('hidden');
+          },
+          (err) => {
+            el('wizardError').textContent = err.message;
+          }
+        );
       });
 
       document.querySelectorAll('.copy-target-btn').forEach((btn) => {
@@ -1689,11 +1738,13 @@
         });
       });
 
-      el('btnEnterCalendarAfterSetup').addEventListener('click', async () => {
+      el('btnEnterCalendarAfterSetup').addEventListener('click', () => {
         if (!mintedOwnerKeyBuffer) return;
         const k = mintedOwnerKeyBuffer;
-        mintedOwnerKeyBuffer = null;
-        await enterCalendarWithKey(k);
+        withButtonBusy(el('btnEnterCalendarAfterSetup'), '載入中...', async () => {
+          mintedOwnerKeyBuffer = null;
+          await enterCalendarWithKey(k);
+        });
       });
 
       el('btnLogout').addEventListener('click', handleLogout);
@@ -1703,7 +1754,9 @@
       el('btnToday').addEventListener('click', () => calendarInstance && calendarInstance.today());
       el('btnPrev').addEventListener('click', () => calendarInstance && calendarInstance.prev());
       el('btnNext').addEventListener('click', () => calendarInstance && calendarInstance.next());
-      el('btnRefresh').addEventListener('click', () => reloadEvents(true));
+      el('btnRefresh').addEventListener('click', () =>
+        withButtonBusy(el('btnRefresh'), '同步中...', () => reloadEvents(true))
+      );
       el('btnOpenCreate').addEventListener('click', () => openEventDialog(null));
       el('btnOwnerAdmin').addEventListener('click', openOwnerAdminDialog);
 
@@ -1717,7 +1770,7 @@
         el(id).addEventListener('change', renderCalendarEvents);
       });
 
-      el('eventForm').addEventListener('submit', async (e) => {
+      el('eventForm').addEventListener('submit', (e) => {
         e.preventDefault();
         el('eventFormError').textContent = '';
         const startVal = el('evtStartInput').value;
@@ -1736,27 +1789,29 @@
           color: el('evtColorInput').value,
         };
 
-        el('eventFormSubmitBtn').disabled = true;
-        try {
-          let res;
-          if (editingEventId) {
-            payload.event_id = editingEventId;
-            res = await callServer('reschedule_event', payload);
-          } else {
-            res = await callServer('create_event', payload);
+        withButtonBusy(
+          el('eventFormSubmitBtn'),
+          '儲存中...',
+          async () => {
+            let res;
+            if (editingEventId) {
+              payload.event_id = editingEventId;
+              res = await callServer('reschedule_event', payload);
+            } else {
+              res = await callServer('create_event', payload);
+            }
+            if (!res.ok) {
+              el('eventFormError').textContent = res.message || '儲存失敗';
+              return;
+            }
+            el('eventFormDialog').close();
+            showToast(res.deduped ? '已攔截重複行程（回傳既有筆）' : '已儲存行程', false);
+            await reloadEvents(true);
+          },
+          (err) => {
+            el('eventFormError').textContent = err.message;
           }
-          if (!res.ok) {
-            el('eventFormError').textContent = res.message || '儲存失敗';
-            return;
-          }
-          el('eventFormDialog').close();
-          showToast(res.deduped ? '已攔截重複行程（回傳既有筆）' : '已儲存行程', false);
-          await reloadEvents(true);
-        } catch (err) {
-          el('eventFormError').textContent = err.message;
-        } finally {
-          el('eventFormSubmitBtn').disabled = false;
-        }
+        );
       });
 
       el('detailEditBtn').addEventListener('click', () => {
@@ -1779,59 +1834,95 @@
         dlg.returnValue = '';
         if (choice !== 'confirm' || !inspectingEvent) return;
 
-        const res = await callServer('delete_event', { event_id: inspectingEvent.event_id });
-        if (!res.ok) {
-          showToast(res.message || '刪除失敗', true);
-          return;
+        const targetId = inspectingEvent.event_id;
+        if (deletingEventIds.has(targetId)) return;
+        deletingEventIds.add(targetId);
+
+        const prevCache = rawEventsCache.slice();
+        rawEventsCache = rawEventsCache.filter((ev) => ev.event_id !== targetId);
+        renderCalendarEvents();
+        showToast('刪除中...', false);
+
+        try {
+          const res = await callServer('delete_event', { event_id: targetId });
+          if (!res.ok) {
+            rawEventsCache = prevCache;
+            renderCalendarEvents();
+            showToast(res.message || '刪除失敗', true);
+            return;
+          }
+          showToast('已刪除行程', false);
+          await reloadEvents(true);
+        } catch (err) {
+          rawEventsCache = prevCache;
+          renderCalendarEvents();
+          showToast((err && err.message) || '刪除失敗', true);
+        } finally {
+          deletingEventIds.delete(targetId);
         }
-        showToast('已刪除虛擬行程', false);
-        await reloadEvents(true);
       });
 
       el('btnSaveAdminConfig').addEventListener('click', () =>
-        withButtonBusy(el('btnSaveAdminConfig'), '儲存中...', async () => {
-          const selectedIds = [];
-          document.querySelectorAll('.admin-cal-chk:checked').forEach((chk) => {
-            selectedIds.push(chk.value);
-          });
-          const extLines = el('adminExtIcsInput').value
-            .split(/\r?\n/)
-            .map((s) => s.trim())
-            .filter(Boolean);
+        withButtonBusy(
+          el('btnSaveAdminConfig'),
+          '儲存中...',
+          async () => {
+            clearAdminBanner();
+            const selectedIds = [];
+            document.querySelectorAll('.admin-cal-chk:checked').forEach((chk) => {
+              selectedIds.push(chk.value);
+            });
+            const extLines = el('adminExtIcsInput').value
+              .split(/\r?\n/)
+              .map((s) => s.trim())
+              .filter(Boolean);
 
-          const patch = {
-            selected_calendar_ids: selectedIds,
-            external_ics_urls: extLines,
-            mirror_calendar_id: el('cfgMirrorCal').value,
-            allow_post_query_key: el('cfgAllowPostQueryKey').value === 'true',
-            read_past_days: Number(el('cfgReadPast').value),
-            read_future_days: Number(el('cfgReadFuture').value),
-            write_past_days: Number(el('cfgWritePast').value),
-            write_future_days: Number(el('cfgWriteFuture').value),
-            mutation_mode: el('cfgMutationMode').value,
-          };
+            const patch = {
+              selected_calendar_ids: selectedIds,
+              external_ics_urls: extLines,
+              mirror_calendar_id: el('cfgMirrorCal').value,
+              allow_post_query_key: el('cfgAllowPostQueryKey').value === 'true',
+              read_past_days: Number(el('cfgReadPast').value),
+              read_future_days: Number(el('cfgReadFuture').value),
+              write_past_days: Number(el('cfgWritePast').value),
+              write_future_days: Number(el('cfgWriteFuture').value),
+              mutation_mode: el('cfgMutationMode').value,
+            };
 
-          const res = await callServer('update_config', patch);
-          if (!res.ok) {
-            showToast(res.message || '更新設定失敗', true);
-            return;
-          }
-          const warnBanner = el('adminWarnBanner');
-          if (Array.isArray(res.warnings) && res.warnings.length > 0) {
-            warnBanner.textContent = res.warnings.join(' ');
-            warnBanner.classList.remove('hidden');
-          } else {
-            warnBanner.classList.add('hidden');
-          }
-          const refreshedAdmin = await callServer('owner_get_admin_data', {});
-          if (refreshedAdmin.ok) {
-            adminIcsTemplateRaw = refreshedAdmin.ics_url_template || '';
-            adminPromptTemplateRaw = refreshedAdmin.ai_agent_prompt_template || '';
+            const res = await callServer('update_config', patch);
+            if (!res.ok) {
+              showAdminBanner(res.message || '更新設定失敗', true);
+              showToast(res.message || '更新設定失敗', true);
+              return;
+            }
+            const warnBanner = el('adminWarnBanner');
+            if (Array.isArray(res.warnings) && res.warnings.length > 0) {
+              warnBanner.textContent = res.warnings.join(' ');
+              warnBanner.classList.remove('hidden');
+            } else {
+              warnBanner.classList.add('hidden');
+            }
+            if (res.config) {
+              currentMeta = Object.assign({}, currentMeta, {
+                read_past_days: res.config.read_past_days,
+                read_future_days: res.config.read_future_days,
+                write_past_days: res.config.write_past_days,
+                write_future_days: res.config.write_future_days,
+                mutation_mode: res.config.mutation_mode,
+                mirror_calendar_id: res.config.mirror_calendar_id || '',
+              });
+              updateSidebarSummary();
+            }
+            if (res.ics_url_template) adminIcsTemplateRaw = res.ics_url_template;
+            if (res.ai_agent_prompt_template) adminPromptTemplateRaw = res.ai_agent_prompt_template;
             updateAdminQuickTemplates();
-          }
-          showToast('已儲存系統設定', false);
-          await reloadEvents(true);
-        })
+
+            showAdminBanner('已儲存系統設定並寫入試算表', false);
+            showToast('已儲存系統設定', false);
+            await reloadEvents(true);
+          },
+          (err) => showAdminBanner((err && err.message) || '更新設定失敗', true)
+        )
       );
 
       el('newKeyExpiryPreset').addEventListener('change', () => {
@@ -1840,60 +1931,67 @@
       });
 
       el('btnMintKey').addEventListener('click', () =>
-        withButtonBusy(el('btnMintKey'), '建立中...', async () => {
-          const name = el('newKeyName').value.trim();
-          const role = el('newKeyRole').value;
-          if (!name) {
-            showToast('請輸入金鑰名稱', true);
-            return;
-          }
-          let expiresAt = '';
-          const preset = el('newKeyExpiryPreset').value;
-          if (preset === 'custom') {
-            const dateStr = el('newKeyExpiryDate').value;
-            if (!dateStr) {
-              showToast('請選擇自訂到期日期', true);
+        withButtonBusy(
+          el('btnMintKey'),
+          '建立中...',
+          async () => {
+            clearAdminBanner();
+            const name = el('newKeyName').value.trim();
+            const role = el('newKeyRole').value;
+            if (!name) {
+              showAdminBanner('請輸入金鑰名稱', true);
               return;
             }
-            expiresAt = new Date(dateStr + 'T23:59:59').toISOString();
-          } else if (preset) {
-            const days = Number(preset);
-            if (Number.isFinite(days) && days > 0) {
-              expiresAt = new Date(Date.now() + days * 86400000).toISOString();
+            let expiresAt = '';
+            const preset = el('newKeyExpiryPreset').value;
+            if (preset === 'custom') {
+              const dateStr = el('newKeyExpiryDate').value;
+              if (!dateStr) {
+                showAdminBanner('請選擇自訂到期日期', true);
+                return;
+              }
+              expiresAt = new Date(dateStr + 'T23:59:59').toISOString();
+            } else if (preset) {
+              const days = Number(preset);
+              if (Number.isFinite(days) && days > 0) {
+                expiresAt = new Date(Date.now() + days * 86400000).toISOString();
+              }
             }
-          }
 
-          const res = await callServer('create_key', {
-            key_name: name,
-            role: role,
-            expires_at: expiresAt,
-          });
-          if (!res.ok) {
-            showToast(res.message || '建立金鑰失敗', true);
-            return;
-          }
-          if (res.ai_agent_prompt) {
-            el('mintedResultLabel').textContent = 'AI Agent 一鍵接入指令（整段複製貼給你的 AI 即可，僅顯示這次）';
-            el('mintedKeyOutput').value = res.ai_agent_prompt;
-            el('quickFillKeyInput').value = res.key && res.key.raw_key ? res.key.raw_key : '';
-            updateAdminQuickTemplates();
-          } else if (res.ics_subscribe_url) {
-            el('mintedResultLabel').textContent = '日曆軟體 .ics 訂閱網址（整行複製貼進 Rainlendar 或其他日曆軟體，僅顯示這次）';
-            el('mintedKeyOutput').value = res.ics_subscribe_url;
-            el('quickFillKeyInput').value = res.key && res.key.raw_key ? res.key.raw_key : '';
-            updateAdminQuickTemplates();
-          } else {
-            el('mintedResultLabel').textContent = '剛建立的 Owner 金鑰（僅顯示這一次，請立刻複製保存）';
-            el('mintedKeyOutput').value = res.key.raw_key;
-          }
-          el('mintedResultBox').classList.remove('hidden');
-          el('newKeyName').value = '';
-          el('newKeyExpiryPreset').value = '';
-          el('newKeyExpiryDate').value = '';
-          el('newKeyExpiryDate').classList.add('hidden');
-          const refreshed = await callServer('owner_get_admin_data', {});
-          if (refreshed.ok) renderAdminKeysList(refreshed.keys || []);
-        })
+            const res = await callServer('create_key', {
+              key_name: name,
+              role: role,
+              expires_at: expiresAt,
+            });
+            if (!res.ok) {
+              showAdminBanner(res.message || '建立金鑰失敗', true);
+              return;
+            }
+            if (res.ai_agent_prompt) {
+              el('mintedResultLabel').textContent = 'AI Agent 一鍵接入指令（整段複製貼給你的 AI 即可，僅顯示這次）';
+              el('mintedKeyOutput').value = res.ai_agent_prompt;
+              el('quickFillKeyInput').value = res.key && res.key.raw_key ? res.key.raw_key : '';
+              updateAdminQuickTemplates();
+            } else if (res.ics_subscribe_url) {
+              el('mintedResultLabel').textContent = '日曆軟體 .ics 訂閱網址（整行複製貼進 Rainlendar 或其他日曆軟體，僅顯示這次）';
+              el('mintedKeyOutput').value = res.ics_subscribe_url;
+              el('quickFillKeyInput').value = res.key && res.key.raw_key ? res.key.raw_key : '';
+              updateAdminQuickTemplates();
+            } else {
+              el('mintedResultLabel').textContent = '剛建立的 Owner 金鑰（僅顯示這一次，請立刻複製保存）';
+              el('mintedKeyOutput').value = res.key.raw_key;
+            }
+            el('mintedResultBox').classList.remove('hidden');
+            el('newKeyName').value = '';
+            el('newKeyExpiryPreset').value = '';
+            el('newKeyExpiryDate').value = '';
+            el('newKeyExpiryDate').classList.add('hidden');
+            showAdminBanner('已建立新金鑰：' + name, false);
+            const refreshed = await callServer('owner_get_admin_data', {});
+            if (refreshed.ok) renderAdminKeysList(refreshed.keys || []);
+          },
+          (err) => showAdminBanner((err && err.message) || '建立金鑰失敗', true)
+        )
       );
 
       el('btnCopyMinted').addEventListener('click', () => copyFieldText('mintedKeyOutput'));

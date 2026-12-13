@@ -343,6 +343,9 @@ function createVirtualEvent(input, actorKeyName) {
     sheet
       .getRange(sheet.getLastRow() + 1, 1, 1, row.length)
       .setValues([row]);
+    if (typeof SpreadsheetApp.flush === 'function') {
+      SpreadsheetApp.flush();
+    }
 
     cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
 
@@ -494,6 +497,9 @@ function rescheduleVirtualEvent(input, actorKeyName) {
 
       const directRow = virtualEventToRow_(directUpdated);
       sheet.getRange(oldEvent._rowIndex, 1, 1, directRow.length).setValues([directRow]);
+      if (typeof SpreadsheetApp.flush === 'function') {
+        SpreadsheetApp.flush();
+      }
       cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
 
       const publicUpdated = toPublicVirtualEvent_(directUpdated);
@@ -556,6 +562,9 @@ function rescheduleVirtualEvent(input, actorKeyName) {
 
     sheet.getRange(oldEvent._rowIndex, 1, 1, oldRow.length).setValues([oldRow]);
     sheet.getRange(sheet.getLastRow() + 1, 1, 1, newRow.length).setValues([newRow]);
+    if (typeof SpreadsheetApp.flush === 'function') {
+      SpreadsheetApp.flush();
+    }
 
     cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
 
@@ -669,6 +678,9 @@ function deleteVirtualEvent(eventId, actorKeyName, actorRole) {
 
     const row = virtualEventToRow_(deletedEvent);
     sheet.getRange(target._rowIndex, 1, 1, row.length).setValues([row]);
+    if (typeof SpreadsheetApp.flush === 'function') {
+      SpreadsheetApp.flush();
+    }
     cacheRemove(CACHE_KEYS.EVENTS_ACTIVE);
 
     const isDirectByContrib =
