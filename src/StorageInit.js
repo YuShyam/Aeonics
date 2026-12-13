@@ -199,7 +199,7 @@ function ensureInfoSheet_(ss) {
     ['系統名稱', 'Aeonics — 讓 AI 幫你排程，但絕不碰原本的日曆'],
     ['Web App /exec 網址', webUrl],
     ['.ics 訂閱網址格式', '<你的_WebApp_/exec_網址>?format=ics&key=<你的_readonly_金鑰>'],
-    ['首次開通與拿取金鑰', '打開上方 /exec 網址依畫面完成開通；或於 GAS 編輯器執行 setupStep3_MintInitialKeys 重新建立一組金鑰'],
+    ['首次開通與拿取金鑰', '打開上方 /exec 網址依畫面完成開通；或於 GAS 編輯器執行 mintKeys 重新建立一組金鑰'],
     ['查看 AI 指令範本', '登入 Web UI「Owner 管理控制台」可即時帶入金鑰複製，或在 GAS 執行 showAiPromptTemplate'],
     ['更新程式後如何發佈', '貼上新版程式碼後請點右上角「部署 -> 管理部署作業 -> 編輯 -> 建立新版本 -> 部署」（GAS 平台限制無法由 init 自動部署）'],
     ['最後 init 更新時間', new Date().toISOString()],

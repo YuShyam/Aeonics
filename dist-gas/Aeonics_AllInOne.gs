@@ -632,7 +632,7 @@ function ensureInfoSheet_(ss) {
     ['系統名稱', 'Aeonics — 讓 AI 幫你排程，但絕不碰原本的日曆'],
     ['Web App /exec 網址', webUrl],
     ['.ics 訂閱網址格式', '<你的_WebApp_/exec_網址>?format=ics&key=<你的_readonly_金鑰>'],
-    ['首次開通與拿取金鑰', '打開上方 /exec 網址依畫面完成開通；或於 GAS 編輯器執行 setupStep3_MintInitialKeys 重新建立一組金鑰'],
+    ['首次開通與拿取金鑰', '打開上方 /exec 網址依畫面完成開通；或於 GAS 編輯器執行 mintKeys 重新建立一組金鑰'],
     ['查看 AI 指令範本', '登入 Web UI「Owner 管理控制台」可即時帶入金鑰複製，或在 GAS 執行 showAiPromptTemplate'],
     ['更新程式後如何發佈', '貼上新版程式碼後請點右上角「部署 -> 管理部署作業 -> 編輯 -> 建立新版本 -> 部署」（GAS 平台限制無法由 init 自動部署）'],
     ['最後 init 更新時間', new Date().toISOString()],
@@ -4222,13 +4222,13 @@ function setupStep2_ListMyCalendars_() {
 }
 
 /**
- * 【步驟 3】一次建立三種起始金鑰（readonly / contributor / owner），
+ * 一次建立三種起始金鑰（readonly / contributor / owner），
  * 並在執行記錄印出可直接貼進 Rainlendar 或其他日曆軟體的完整 .ics 訂閱網址。
  *
  * @param {string} [webAppUrl] 已部署的 /exec 網址（選填；若提供且合法會一併存進 Script Properties）
  * @returns {{web_app_url: string, ics_subscribe_url: string, keys: Object}} 建立結果與唯一一次明文金鑰
  */
-function setupStep3_MintInitialKeys(webAppUrl) {
+function mintKeys(webAppUrl) {
   if (typeof webAppUrl === 'string' && VALID_EXEC_URL_PATTERN_.test(webAppUrl.trim())) {
     PropertiesService.getScriptProperties().setProperty(
       SCRIPT_PROP_KEYS.WEB_APP_URL,
@@ -4242,14 +4242,14 @@ function setupStep3_MintInitialKeys(webAppUrl) {
   const owRes = createAccessKey_('Owner_Admin', ROLES.OWNER, '', 'SETUP_HELPER');
 
   if (!roRes.ok || !ctRes.ok || !owRes.ok) {
-    throw new Error('建立起始金鑰失敗，請確認已先執行 setupStep1_Init() 初始化試算表。');
+    throw new Error('建立起始金鑰失敗，請確認已先執行 init() 初始化試算表。');
   }
 
   const icsUrl = execUrl + '?format=ics&key=' + roRes.key.raw_key;
   const aiAgentPrompt = buildAiAgentPrompt_(execUrl, ctRes.key.raw_key);
 
   // TODO(security): GAS 編輯器沒有 CLI stdout，此處僅在 Owner 手動執行初始化時透過 Logger.log 顯示唯一一次明文金鑰與 .ics 訂閱網址，絕不寫入 Audit_Log 或試算表。
-  Logger.log('=== Aeonics 步驟 3：起始金鑰已建立（明文僅顯示這一次，請立刻複製保存）===');
+  Logger.log('=== Aeonics 起始金鑰已建立（明文僅顯示這一次，請立刻複製保存）===');
   Logger.log('');
   Logger.log('1) 【給日曆軟體訂閱的 .ics 網址】（直接複製整行貼進 Rainlendar 或其他日曆軟體）：');
   Logger.log(icsUrl);

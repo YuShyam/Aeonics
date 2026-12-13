@@ -771,7 +771,7 @@ describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日�
       .getValues()
       .map((r) => r.join(' '))
       .join('\n');
-    assert.ok(infoText.includes('setupStep3_MintInitialKeys'));
+    assert.ok(infoText.includes('mintKeys'));
     assert.ok(infoText.includes('Aeonics'));
     assert.equal(infoText.includes('vcg_'), false);
   });
@@ -782,7 +782,7 @@ describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日�
     const srcDir = path.resolve(__dirname, '../src');
     const whitelist = new Set([
       'init',
-      'setupStep3_MintInitialKeys',
+      'mintKeys',
       'showAiPromptTemplate',
       'doGet',
       'doPost',
