@@ -125,6 +125,6 @@ flowchart LR
 * **Phase 2（已完成）**：Google Calendar + HTTPS `.ics` 跨平台聚合、四象限防呆引擎（去重、Overbooking、雙修改模式）、RFC 5545 `.ics` 產生器、`doGet` / `doPost` 入口。
 * **Phase 3（已完成）**：FullCalendar v6 Web UI（`WebUI.html` + `WebAppController.js`，支援月/週/日/清單視圖、拖曳樂觀更新與失敗回滾、Owner 日曆勾選與金鑰管理面板，全程使用原生 `<dialog>`、SRI 雜湊與無 `innerHTML` 寫法防 XSS）。
 * **Phase 4（已完成）**：`ArchiverService` 每日凌晨 3 點定時觸發歸檔過期與已刪除行程至 `Archived_Events`、`Audit_Log` 超過 `audit_max_rows`（預設 20,000 列）自動先寫後刪輪替至 `Audit_Log_Archive_NNN`（保留最新 `audit_keep_rows` 列），並相容舊表自動補齊第 12 欄 `mirror_event_id`。
-* **專屬／共用日曆雙向同步（已完成，選配）**：`MirrorService` + `appsscript.mirror.json`（保留雙設定檔安全邊界：預設唯讀，啟用時切換 `calendar` OAuth scope）。改採**隨需拉取比對（On-Demand Pull-Diff，15 秒快取節流）**取代僅支援自有日曆的 `onEventUpdated` 觸發器，因此不論自有副日曆或團隊共用的 Google 日曆皆可指定為同步目標。成員在網頁或 App 直接編修、刪除、新增的行程會自動回寫進試算表（記為 `MIRROR_PULL_CREATE` / `MIRROR_PULL_UPDATE` / `MIRROR_PULL_DELETE`），並支援多人各自持有 `contributor` AI 金鑰共同協作；寫入失敗採 Fail-Soft 記錄 `MIRROR_SYNC_ERROR`，來源聚合自動跳過這本同步日曆防重複。
+* **專屬／共用日曆雙向同步（已完成，選配）**：`MirrorService` + `appsscript.mirror.json`（保留雙設定檔安全邊界：預設唯讀，啟用時切換 `calendar` OAuth scope）。改採**隨需拉取比對（On-Demand Pull-Diff，15 秒快取節流）**取代僅支援自有日曆的 `onEventUpdated` 觸發器，因此不論自有副日曆或團隊共用的 Google 日曆皆可指定為同步目標。成員在網頁或 App 直接編修、刪除、新增的行程會自動回寫進試算表（記為 `MIRROR_PULL_CREATE` / `MIRROR_PULL_UPDATE` / `MIRROR_PULL_DELETE`），並支援多人各自持有 `contributor` AI 金鑰共同協作；寫入失敗採 Fail-Soft 記錄 `MIRROR_SYNC_ERROR`，來源聚合自動跳過這本同步日曆的單次行程防重複，而其中的**週期性重複活動（`isRecurringEvent()`）會自動轉為唯讀顯示並封鎖改刪**，避免 AI 誤改整個週期系列。
 * **未來商業化評估**：
   * **OCI 自架託管版**：支援原生 CalDAV 雙向同步給需要免寫程式直接掛載的用戶。

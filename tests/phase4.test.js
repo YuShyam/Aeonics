@@ -24,6 +24,7 @@ function createMockCalendar(id, name, initialEvents = []) {
     getStartTime: () => new Date(rec.start),
     getEndTime: () => new Date(rec.end),
     isAllDayEvent: () => Boolean(rec.allDay),
+    isRecurringEvent: () => Boolean(rec.isRecurring),
     getColor: () => rec.color || '',
     setTitle: (t) => {
       rec.title = t;
@@ -48,6 +49,7 @@ function createMockCalendar(id, name, initialEvents = []) {
       start: new Date(item.start),
       end: new Date(item.end),
       allDay: Boolean(item.allDay),
+      isRecurring: Boolean(item.isRecurring),
       color: '',
     });
   }
@@ -581,5 +583,76 @@ describe('Phase 4 & Z-Mirror: 專屬副日曆單向鏡像、Fail-Soft 與每日�
     const reloaded = api.getSystemConfig(true);
     assert.equal(reloaded.read_future_days, 60);
     assert.equal(reloaded.write_future_days, 90);
+  });
+
+  it('週期性重複活動保護：同步日曆內的重複活動不得匯入為可編修行程，應改以唯讀顯示且禁止改刪', () => {
+    const recStart = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
+    const recEnd = new Date(recStart.getTime() + 60 * 60 * 1000);
+    const singleStart = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+    const singleEnd = new Date(singleStart.getTime() + 60 * 60 * 1000);
+
+    const sharedC = createMockCalendar('cal_shared_c', 'Team_C', [
+      {
+        id: 'rec_weekly_standup',
+        title: '每週固定例會',
+        start: recStart,
+        end: recEnd,
+        isRecurring: true,
+      },
+      {
+        id: 'single_adhoc',
+        title: '單次臨時討論',
+        start: singleStart,
+        end: singleEnd,
+        isRecurring: false,
+      },
+    ]);
+    env.calendars.set('cal_shared_c', sharedC);
+    api.updateSystemConfig({ mirror_calendar_id: 'cal_shared_c' }, 'Owner_Test');
+
+    // 1. 取得聚合視圖：單次活動被拉進 V（可編修），週期性活動不進 V 而以 src_ 唯讀顯示
+    const view = api.getAggregatedCalendarView(true);
+    const virtualTitles = api.listActiveVirtualEvents(true).map((e) => e.title);
+    assert.deepEqual(virtualTitles, ['單次臨時討論']);
+
+    const recurringViewItem = view.events.find(
+      (e) => e.title === '每週固定例會' && e.readonly === true
+    );
+    assert.ok(recurringViewItem);
+    assert.ok(recurringViewItem.event_id.startsWith('src_rec_weekly_standup_'));
+    assert.equal(recurringViewItem.is_recurring, true);
+
+    // 2. 嘗試透過系統改期或刪除該 src_ 重複活動必被拒絕
+    const moveErr = api.rescheduleVirtualEvent(
+      {
+        event_id: recurringViewItem.event_id,
+        start_iso: singleStart.toISOString(),
+        end_iso: singleEnd.toISOString(),
+      },
+      'AI_Bot'
+    );
+    assert.equal(moveErr.ok, false);
+    assert.equal(moveErr.status, 403);
+    assert.equal(moveErr.error, 'READONLY_SOURCE_EVENT');
+
+    // 3. MirrorService 防禦性深層保護：即使直接呼叫 mirrorRescheduleOnCalendar / mirrorDeleteOnCalendar 也絕不動到重複活動
+    const cfg = api.getSystemConfig(true);
+    const blockMove = api.mirrorRescheduleOnCalendar(
+      { mirror_event_id: 'rec_weekly_standup', title: '每週固定例會' },
+      { event_id: 'v_fake', title: '想偷改', start_iso: singleStart.toISOString(), end_iso: singleEnd.toISOString() },
+      'direct_write',
+      cfg
+    );
+    assert.equal(blockMove.ok, false);
+    assert.equal(blockMove.blocked_recurring, true);
+    assert.equal(sharedC.getEventById('rec_weekly_standup').getTitle(), '每週固定例會');
+
+    const blockDel = api.mirrorDeleteOnCalendar(
+      { event_id: 'v_fake', mirror_event_id: 'rec_weekly_standup' },
+      cfg
+    );
+    assert.equal(blockDel.ok, false);
+    assert.equal(blockDel.blocked_recurring, true);
+    assert.ok(sharedC.getEventById('rec_weekly_standup'));
   });
 });

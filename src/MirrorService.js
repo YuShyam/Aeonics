@@ -122,6 +122,16 @@ function mirrorRescheduleOnCalendar(oldEvent, newEvent, mode, config) {
 
     const cal = target.cal;
     const existing = findMirrorEventSafe_(cal, oldEvent.mirror_event_id);
+    if (existing && typeof existing.isRecurringEvent === 'function' && existing.isRecurringEvent()) {
+      writeAuditLog({
+        actor_key_name: 'MIRROR_Z',
+        action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
+        target_event_id: newEvent.event_id,
+        result_status: AUDIT_STATUS.ERROR,
+        remark: '已攔截：禁止修改或刪除週期性重複活動',
+      });
+      return { ok: false, blocked_recurring: true, error: 'RECURRING_EVENT_PROTECTED' };
+    }
 
     if (mode === MUTATION_MODES.DIRECT_WRITE) {
       if (existing) {
@@ -205,6 +215,16 @@ function mirrorDeleteOnCalendar(targetEvent, config) {
 
     const existing = findMirrorEventSafe_(target.cal, targetEvent.mirror_event_id);
     if (existing) {
+      if (typeof existing.isRecurringEvent === 'function' && existing.isRecurringEvent()) {
+        writeAuditLog({
+          actor_key_name: 'MIRROR_Z',
+          action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
+          target_event_id: targetEvent.event_id,
+          result_status: AUDIT_STATUS.ERROR,
+          remark: '已攔截：禁止修改或刪除週期性重複活動',
+        });
+        return { ok: false, blocked_recurring: true, error: 'RECURRING_EVENT_PROTECTED' };
+      }
       existing.deleteEvent();
       return { ok: true, deleted: true };
     }
@@ -347,6 +367,9 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
     const creates = [];
     for (const [zId, zEvent] of zMap.entries()) {
       if (knownMirrorIds.has(zId)) {
+        continue;
+      }
+      if (typeof zEvent.isRecurringEvent === 'function' && zEvent.isRecurringEvent()) {
         continue;
       }
       const zTitle = String(zEvent.getTitle() || '');

@@ -214,6 +214,37 @@ function fetchReadOnlySourceEvents(forceRefresh) {
     }
   }
 
+  // 1B. 若有設定雙向同步日曆，只將其中的週期性重複活動以唯讀身份顯示（防止撞期且禁止改刪）
+  if (mirrorCalId) {
+    try {
+      const mirrorCal = CalendarApp.getCalendarById(mirrorCalId);
+      if (mirrorCal) {
+        const mirrorName = mirrorCal.getName() || mirrorCalId;
+        const mEvents = mirrorCal.getEvents(windowStart, windowEnd) || [];
+        for (let j = 0; j < mEvents.length; j++) {
+          const ev = mEvents[j];
+          if (typeof ev.isRecurringEvent === 'function' && ev.isRecurringEvent()) {
+            aggregated.push({
+              event_id: 'src_' + ev.getId() + '_' + ev.getStartTime().getTime(),
+              source_type: 'google_calendar',
+              source_calendar: mirrorName,
+              readonly: true,
+              is_recurring: true,
+              status: EVENT_STATUS.ACTIVE,
+              title: ev.getTitle() || '(無標題)',
+              start_iso: ev.getStartTime().toISOString(),
+              end_iso: ev.getEndTime().toISOString(),
+              is_all_day: Boolean(ev.isAllDayEvent()),
+              color: '#5F6368',
+            });
+          }
+        }
+      }
+    } catch (err) {
+      Logger.log('[CalendarSourceService] 讀取同步日曆週期活動失敗: %s', err.message);
+    }
+  }
+
   // 2. 聚合外部跨平台 HTTPS .ics 訂閱源（Outlook / iCloud / Fastmail 等）
   const extUrls = Array.isArray(config.external_ics_urls)
     ? config.external_ics_urls

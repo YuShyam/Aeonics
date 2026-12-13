@@ -2084,6 +2084,37 @@ function fetchReadOnlySourceEvents(forceRefresh) {
     }
   }
 
+  // 1B. 若有設定雙向同步日曆，只將其中的週期性重複活動以唯讀身份顯示（防止撞期且禁止改刪）
+  if (mirrorCalId) {
+    try {
+      const mirrorCal = CalendarApp.getCalendarById(mirrorCalId);
+      if (mirrorCal) {
+        const mirrorName = mirrorCal.getName() || mirrorCalId;
+        const mEvents = mirrorCal.getEvents(windowStart, windowEnd) || [];
+        for (let j = 0; j < mEvents.length; j++) {
+          const ev = mEvents[j];
+          if (typeof ev.isRecurringEvent === 'function' && ev.isRecurringEvent()) {
+            aggregated.push({
+              event_id: 'src_' + ev.getId() + '_' + ev.getStartTime().getTime(),
+              source_type: 'google_calendar',
+              source_calendar: mirrorName,
+              readonly: true,
+              is_recurring: true,
+              status: EVENT_STATUS.ACTIVE,
+              title: ev.getTitle() || '(無標題)',
+              start_iso: ev.getStartTime().toISOString(),
+              end_iso: ev.getEndTime().toISOString(),
+              is_all_day: Boolean(ev.isAllDayEvent()),
+              color: '#5F6368',
+            });
+          }
+        }
+      }
+    } catch (err) {
+      Logger.log('[CalendarSourceService] 讀取同步日曆週期活動失敗: %s', err.message);
+    }
+  }
+
   // 2. 聚合外部跨平台 HTTPS .ics 訂閱源（Outlook / iCloud / Fastmail 等）
   const extUrls = Array.isArray(config.external_ics_urls)
     ? config.external_ics_urls
@@ -2257,6 +2288,16 @@ function mirrorRescheduleOnCalendar(oldEvent, newEvent, mode, config) {
 
     const cal = target.cal;
     const existing = findMirrorEventSafe_(cal, oldEvent.mirror_event_id);
+    if (existing && typeof existing.isRecurringEvent === 'function' && existing.isRecurringEvent()) {
+      writeAuditLog({
+        actor_key_name: 'MIRROR_Z',
+        action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
+        target_event_id: newEvent.event_id,
+        result_status: AUDIT_STATUS.ERROR,
+        remark: '已攔截：禁止修改或刪除週期性重複活動',
+      });
+      return { ok: false, blocked_recurring: true, error: 'RECURRING_EVENT_PROTECTED' };
+    }
 
     if (mode === MUTATION_MODES.DIRECT_WRITE) {
       if (existing) {
@@ -2340,6 +2381,16 @@ function mirrorDeleteOnCalendar(targetEvent, config) {
 
     const existing = findMirrorEventSafe_(target.cal, targetEvent.mirror_event_id);
     if (existing) {
+      if (typeof existing.isRecurringEvent === 'function' && existing.isRecurringEvent()) {
+        writeAuditLog({
+          actor_key_name: 'MIRROR_Z',
+          action_type: AUDIT_ACTIONS.MIRROR_SYNC_ERROR,
+          target_event_id: targetEvent.event_id,
+          result_status: AUDIT_STATUS.ERROR,
+          remark: '已攔截：禁止修改或刪除週期性重複活動',
+        });
+        return { ok: false, blocked_recurring: true, error: 'RECURRING_EVENT_PROTECTED' };
+      }
       existing.deleteEvent();
       return { ok: true, deleted: true };
     }
@@ -2482,6 +2533,9 @@ function syncMirrorChangesFromCalendar(config, forceSync) {
     const creates = [];
     for (const [zId, zEvent] of zMap.entries()) {
       if (knownMirrorIds.has(zId)) {
+        continue;
+      }
+      if (typeof zEvent.isRecurringEvent === 'function' && zEvent.isRecurringEvent()) {
         continue;
       }
       const zTitle = String(zEvent.getTitle() || '');
